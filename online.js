@@ -2,9 +2,22 @@ import { net } from './net.js';
 import { ROADS } from './roads.js';
 
 const $ = id => document.getElementById(id);
+export const RIDER_COLORS = ['#f4c446', '#ff6b4a', '#3cd6c9', '#8fe3a4'];
 
 let startCallback = null;
 let countdownTimer = null;
+
+export function pushFeed(text, color = '#f4c446') {
+  const box = $('mp_feed');
+  if (!box || !text) return;
+  const el = document.createElement('div');
+  el.className = 'mp-ev';
+  el.style.borderLeftColor = color;
+  el.textContent = text;
+  box.append(el);
+  while (box.children.length > 4) box.firstChild.remove();
+  setTimeout(() => el.remove(), 3700);
+}
 
 function setErr(msg) {
   const el = $('ol_err');
@@ -45,14 +58,17 @@ function renderRoom(room) {
   const list = $('ol_slots');
   list.replaceChildren();
   for (let i = 0; i < 4; i++) {
-    const p = room.players.find(x => x.slot === i) || room.players[i];
+    const p = room.players.find(x => x.slot === i);
     const row = document.createElement('div');
     row.className = 'ol-slot' + (p ? ' filled' : ' empty');
     if (p) {
+      const col = RIDER_COLORS[p.slot % 4];
+      row.style.borderLeft = `3px solid ${col}`;
       const left = document.createElement('div');
       left.className = 'ol-slot-l';
       const dot = document.createElement('span');
       dot.className = 'ol-dot ' + (p.connected ? 'on' : 'off');
+      if (p.connected) { dot.style.background = col; dot.style.boxShadow = `0 0 8px ${col}80`; }
       const name = document.createElement('span');
       name.className = 'ol-pname';
       name.textContent = p.name + (p.id === net.playerId ? ' (You)' : '');
@@ -98,7 +114,23 @@ export function initOnline(onRaceStart) {
     }
   });
 
-  const getName = () => ($('ol_name').value || '').trim() || 'Rider';
+  const nameInput = $('ol_name');
+  try {
+    const saved = localStorage.getItem('cr-rider-name');
+    if (saved && nameInput) nameInput.value = saved;
+  } catch {}
+  const getName = () => {
+    const v = (nameInput?.value || '').trim() || 'Rider';
+    try { localStorage.setItem('cr-rider-name', v); } catch {}
+    return v;
+  };
+  try {
+    if (sessionStorage.getItem('cr_auto_lobby')) {
+      sessionStorage.removeItem('cr_auto_lobby');
+      panel.hidden = false;
+      net.connect().catch(() => {});
+    }
+  } catch {}
 
   $('ol_create').onclick = async () => {
     setErr('');
@@ -184,7 +216,19 @@ export function initOnline(onRaceStart) {
   };
 
   net.onError = msg => setErr(msg);
-  net.onReturnedLobby = () => location.reload();
+  net.onRoomNotice = text => pushFeed(text, '#f4c446');
+  net.onOtherCrash = m => {
+    const p = net.room?.players?.find(x => x.id === m.playerId);
+    if (p) pushFeed(`${p.name} crashed`, '#ff6b4a');
+  };
+  net.onOtherCheckpoint = m => {
+    const p = net.room?.players?.find(x => x.id === m.playerId);
+    if (p) pushFeed(`${p.name} · CP ${m.cp}/${m.total}`, RIDER_COLORS[p.slot % 4]);
+  };
+  net.onReturnedLobby = () => {
+    try { sessionStorage.setItem('cr_auto_lobby', '1'); } catch {}
+    location.reload();
+  };
   net.onRoom = room => {
     renderRoom(room);
     if (room && room.state === 'finished') {
@@ -268,9 +312,12 @@ export function updateOnlineHud(snap) {
   }
   const list = $('mp_list');
   list.replaceChildren();
+  const leaderTs = sorted[0]?.ts ?? sorted[0]?.s ?? 0;
   sorted.forEach((p, idx) => {
+    const col = RIDER_COLORS[(p.slot ?? idx) % 4];
     const row = document.createElement('div');
     row.className = 'mp-row' + (p.id === net.playerId ? ' me' : '') + (p.crash ? ' crash' : '');
+    row.style.borderLeftColor = col;
     const pos = document.createElement('span');
     pos.className = 'mp-pos';
     pos.textContent = p.rank ? `#${p.rank}` : `${idx + 1}.`;
@@ -280,7 +327,9 @@ export function updateOnlineHud(snap) {
     const meta = document.createElement('span');
     meta.className = 'mp-meta';
     const isRace = net.room?.mode === 'competitive_race';
-    meta.textContent = p.conn === 0 ? 'OFFLINE' : p.done ? `${p.done.toFixed(1)}s` : (p.crash ? 'CRASH' : isRace ? `CP ${p.cp || 0}/${totalCp}` : `${p.sc || 0} pts`);
+    const gapM = Math.round(leaderTs - (p.ts ?? p.s ?? 0));
+    const raceTxt = idx === 0 ? `CP ${p.cp || 0}/${totalCp}` : (gapM > 4 ? `-${gapM}m` : `CP ${p.cp || 0}/${totalCp}`);
+    meta.textContent = p.conn === 0 ? 'OFFLINE' : p.done ? `${p.done.toFixed(1)}s` : (p.crash ? 'CRASH' : isRace ? raceTxt : `${p.sc || 0} pts`);
     row.append(pos, nm, meta);
     list.append(row);
   });

@@ -83,8 +83,12 @@ export class NetClient {
     this.onCountdown = null;
     this.onHud = null;
     this.onCheckpoint = null;
+    this.onOtherCheckpoint = null;
+    this.onOtherCrash = null;
+    this.onRoomNotice = null;
     this.onFinished = null;
     this.onOtherFinished = null;
+    this.pendingResume = null;
     this.pingTimer = null;
     this.lastInputAt = 0;
     this.lastInput = '';
@@ -121,6 +125,7 @@ export class NetClient {
       ws.onclose = () => {
         this.connected = false;
         if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
+        this.onMatchStatus?.({ queued: false, timeout: this.room ? undefined : 'Disconnected from server.' });
         if (this.room && !this.manualLeave) {
           this.scheduleReconnect();
         } else {
@@ -191,7 +196,7 @@ export class NetClient {
         this.active = false;
         this.waitingBarrier = false;
         this.countdown = 0;
-        this.onReturnedLobby?.();
+        this.onReturnedLobby?.(msg);
         break;
       case 'loading_status':
         this.onLoadingStatus?.(msg);
@@ -212,10 +217,17 @@ export class NetClient {
         this.snaps.length = 0;
         this.pendingRespawn = null;
         this.pendingLeg = null;
-        this.localLeg = 1;
+        this.pendingResume = msg.resume || null;
+        this.localLeg = msg.resume?.leg || 1;
         this.crashSent = false;
         this.finishedInfo = null;
         this.onStart?.(msg);
+        break;
+      case 'room_notice':
+        this.onRoomNotice?.(msg.text || '');
+        break;
+      case 'player_crashed':
+        if (msg.playerId !== this.playerId) this.onOtherCrash?.(msg);
         break;
       case 'snapshot': {
         if (typeof msg.tick === 'number' && msg.tick <= this.lastSnapTick) break;
@@ -242,6 +254,8 @@ export class NetClient {
       case 'checkpoint_passed':
         if (msg.playerId === this.playerId) {
           this.onCheckpoint?.(msg);
+        } else {
+          this.onOtherCheckpoint?.(msg);
         }
         break;
       case 'player_next_leg':
@@ -359,6 +373,15 @@ export class NetClient {
     const m = this.pendingLeg;
     if (!m) return false;
     this.pendingLeg = null;
+    g.reset(m.s, m.v, m.u, 0);
+    g.mine = true;
+    return true;
+  }
+
+  consumeResume(g) {
+    const m = this.pendingResume;
+    if (!m) return false;
+    this.pendingResume = null;
     g.reset(m.s, m.v, m.u, 0);
     g.mine = true;
     return true;
@@ -500,6 +523,7 @@ export class NetClient {
         id: p.id,
         name: p.name,
         slot: idx,
+        netSlot: p.slot ?? idx,
         t: localRide.time + 60,
         r,
         cur: p.cur.length ? p.cur : [{ clip: 0, t: 0.5, w: 1 }],

@@ -219,6 +219,12 @@ function leaveRoom(client) {
     const nextHost = room.players.values().next().value;
     room.hostId = nextHost.id;
     nextHost.ready = true;
+    broadcast(room, { type: 'room_notice', text: `${nextHost.name} is now host` });
+  } else if (p?.name) {
+    broadcast(room, { type: 'room_notice', text: `${p.name} left` });
+  }
+  if (room.state === 'playing' && room.mode === 'competitive_race' && room.players.size > 0 && room.finishOrder.length >= room.players.size) {
+    room.state = 'finished';
   }
   broadcast(room, roomPayload(room));
   if (room.state === 'loading') maybeFinishLoadingBarrier(room);
@@ -388,16 +394,7 @@ wss.on('connection', ws => {
         const sid = String(msg.sessionId || '').slice(0, 48);
         if (!sid) break;
         client.sessionId = sid;
-        for (let i = matchQueue.length - 1; i >= 0; i--) {
-    const q = matchQueue[i];
-    if (!q.ws || q.ws.readyState !== 1) {
-      matchQueue.splice(i, 1);
-    } else if (now - q.enqueuedAt > 20000) {
-      matchQueue.splice(i, 1);
-      send(q.ws, { type: 'match_timeout', message: 'No other riders found right now. Try creating a room!' });
-    }
-  }
-  for (const room of rooms.values()) {
+        for (const room of rooms.values()) {
           for (const p of room.players.values()) {
             if (p.sessionId === sid) {
               if (p.disconnectTimer) { clearTimeout(p.disconnectTimer); p.disconnectTimer = null; }
@@ -409,12 +406,14 @@ wss.on('connection', ws => {
               send(ws, roomPayload(room));
               const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
               if (room.state === 'loading') {
-                send(ws, { type: 'prepare_race', course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+                send(ws, { type: 'prepare_race', salt: room.salt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
               } else if (room.state === 'countdown') {
-                send(ws, { type: 'countdown', seconds: Math.max(1, Math.ceil(((room.countdownStartAt || Date.now()) - Date.now()) / 1000)), startAt: room.countdownStartAt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+                send(ws, { type: 'countdown', seconds: Math.max(1, Math.ceil(((room.countdownStartAt || Date.now()) - Date.now()) / 1000)), startAt: room.countdownStartAt, salt: room.salt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
               } else if (room.state === 'playing') {
-                send(ws, { type: 'race_go', course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+                const startS = COURSES[room.course]?.start[0] ?? 73.5;
+                send(ws, { type: 'race_go', salt: room.salt, course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length, resume: { leg: p.leg, s: p.ride ? +p.ride.s.toFixed(3) : startS, u: p.ride ? +p.ride.u.toFixed(3) : 0, v: p.ride ? +p.ride.v.toFixed(3) : 18 } });
               }
+              broadcast(room, { type: 'room_notice', text: `${p.name} reconnected` }, p.id);
               broadcast(room, roomPayload(room), p.id);
               return;
             }
@@ -486,6 +485,14 @@ wss.on('connection', ws => {
           send(ws, { type: 'error', code: 'room_full', message: `Room ${code} is full (${MAX_PLAYERS}/${MAX_PLAYERS}).` });
           break;
         }
+        if (room.state === 'finished') {
+          send(ws, { type: 'error', code: 'race_finished', message: 'Race finished. Wait for host to return to lobby.' });
+          break;
+        }
+        if (room.state === 'playing' && room.mode === 'competitive_race') {
+          send(ws, { type: 'error', code: 'race_in_progress', message: 'Competitive Race is already in progress.' });
+          break;
+        }
         leaveRoom(client);
         const player = {
           id: client.id,
@@ -511,13 +518,26 @@ wss.on('connection', ws => {
         };
         room.players.set(client.id, player);
         client.roomCode = code;
+        const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
         if (room.state === 'playing') {
           player.clientReady = false;
           initPlayerRide(room, player, true);
-          const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
           send(ws, roomPayload(room));
-          send(ws, { type: 'race_go', course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+          send(ws, { type: 'race_go', salt: room.salt, course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+          broadcast(room, { type: 'room_notice', text: `${player.name} joined` }, client.id);
+          broadcast(room, roomPayload(room), client.id);
+        } else if (room.state === 'loading') {
+          player.clientReady = false;
+          broadcast(room, roomPayload(room));
+          send(ws, { type: 'prepare_race', salt: room.salt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+          maybeFinishLoadingBarrier(room);
+        } else if (room.state === 'countdown') {
+          player.clientReady = false;
+          initPlayerRide(room, player, true);
+          broadcast(room, roomPayload(room));
+          send(ws, { type: 'countdown', seconds: Math.max(1, Math.ceil(((room.countdownStartAt || Date.now()) - Date.now()) / 1000)), startAt: room.countdownStartAt, salt: room.salt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
         } else {
+          broadcast(room, { type: 'room_notice', text: `${player.name} joined` }, client.id);
           broadcast(room, roomPayload(room));
         }
         break;
@@ -666,8 +686,22 @@ wss.on('connection', ws => {
         if (!room || room.hostId !== client.id) break;
         clearRoomTimers(room);
         room.state = 'lobby';
-        for (const p of room.players.values()) { p.ready = p.id === room.hostId; p.finishTime = 0; p.finishRank = 0; p.checkpoints = 0; }
-        broadcast(room, { type: 'returned_lobby' });
+        room.finishOrder = [];
+        room.salt = (Math.random() * 1e5) | 0;
+        for (const p of room.players.values()) {
+          p.ready = p.id === room.hostId;
+          p.finishTime = 0;
+          p.finishRank = 0;
+          p.checkpoints = 0;
+          p.raceTime = 0;
+          p.crashCount = 0;
+          p.score = 0;
+          p.leg = 1;
+          p.clientReady = false;
+          p.respawning = false;
+          p.crashTimer = 0;
+        }
+        broadcast(room, { type: 'returned_lobby', code: room.code });
         broadcast(room, roomPayload(room));
         break;
       }
@@ -750,6 +784,7 @@ setInterval(() => {
       const r = p.ride;
       if (!r) continue;
       if (!p.clientReady && Date.now() - room.startedAt < 90000) continue;
+      if (p.finishTime > 0) continue;
 
       if (r.crash > 0) {
         if (!p.respawning) {
