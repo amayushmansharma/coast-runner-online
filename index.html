@@ -33,6 +33,47 @@ canvas{display:block;width:100vw;height:100vh;touch-action:none}
 #s_go span{white-space:nowrap}@media (pointer:coarse),(max-width:600px){#s_go span{display:none}}@media (max-height:480px){#start header p,#s_say{display:none}#s_name{font-size:64px}#s_map{top:6vh;height:88vh}}@media (prefers-reduced-motion:reduce){#s_map .lit,#s_map .done{transition:none}#s_view img{transition-duration:.25s}}
 #by{position:fixed;z-index:3;right:max(68px,3vw);bottom:max(22px,3.4vh);text-align:right;font-size:var(--by);font-weight:600;line-height:1.3;letter-spacing:-.005em;text-shadow:0 0 2px #0b1428b0,0 0 9px #0b142899,0 1px 22px #0b142880;pointer-events:none}#by b{font-weight:inherit}#by a{color:inherit;font-weight:700;text-underline-offset:.18em;text-decoration-thickness:1px}#by span{display:block}@media (max-width:860px){:root{--by:clamp(13px,1.7vh,16px)}#by b{display:block}#points{bottom:calc(max(22px,3.4vh) + var(--by)*3.9 + 1.6vh)}}@media (max-height:480px){body:has(#start:not([hidden]):not(.gone)) #by{left:max(28px,3vw);right:auto;top:calc(max(24px,4vh) + 36px);bottom:auto;text-align:left}body:has(#start:not([hidden]):not(.gone)) #by b{display:inline}}body:has(#start:not([hidden]):not(.gone)) #by a,.over #by a{pointer-events:auto}#by a:hover{color:#ffcf85}
 #veil{position:fixed;inset:0;background:#fff3d6;opacity:0;pointer-events:none}
+#s_online{margin-left:10px;padding:.52em 1.15em;border:1.5px solid #e67b20;border-radius:999px;background:#1d2c3ae6;color:#ede3ca;font:inherit;font-size:clamp(15px,2vh,19px);font-weight:700;letter-spacing:.03em;cursor:pointer;transition:background .15s,transform .15s}
+#s_online:hover{background:#c23b18;border-color:#f4c446;transform:translateY(-1px)}
+#online{position:fixed;inset:0;z-index:12;display:grid;place-items:center;background:#0a111be0;backdrop-filter:blur(10px);color:#ede3ca;padding:20px}
+#online[hidden]{display:none}
+.ol-card{width:min(540px,94vw);background:#131f2cf5;border:1px solid #2b3f54;border-radius:16px;padding:24px 26px;box-shadow:0 24px 64px #0009}
+.ol-top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px}
+.ol-top h2{margin:0;font-size:26px;letter-spacing:.02em;color:#f4c446}
+.ol-sub{font-size:13px;color:#b8c4d0;margin:0 0 16px}
+.ol-field{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+.ol-field label{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#b8c4d0}
+.ol-row{display:flex;gap:10px;align-items:center}
+#online input,#online select{flex:1;padding:10px 12px;border-radius:8px;border:1px solid #2e445c;background:#0d1620;color:#ede3ca;font:inherit;font-size:15px}
+#online input:focus,#online select:focus{outline:2px solid #e67b20;border-color:#e67b20}
+.ol-btn{padding:10px 16px;border-radius:8px;border:1px solid #354c66;background:#1d2c3a;color:#ede3ca;font:inherit;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap}
+.ol-btn:hover{background:#293e52}
+.ol-btn.pri{background:#c23b18;border-color:#e67b20;color:#fff7e8}
+.ol-btn.pri:hover{background:#d9481f}
+.ol-btn.is-ready{background:#1f6f43;border-color:#34a867;color:#fff}
+.ol-err{margin:10px 0 0;padding:9px 12px;border-radius:8px;background:#4d1812;border:1px solid #c23b18;color:#ffd8cc;font-size:13px}
+.ol-code-box{display:flex;align-items:center;justify-content:space-between;background:#0d1620;border:1px solid #2e445c;border-radius:10px;padding:10px 14px;margin-bottom:14px}
+.ol-code{font-size:26px;font-weight:800;letter-spacing:.22em;color:#f4c446}
+.ol-slots{display:flex;flex-direction:column;gap:8px;margin:14px 0}
+.ol-slot{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:8px;background:#0f1924;border:1px solid #24374b}
+.ol-slot.empty{opacity:.55;border-style:dashed}
+.ol-slot-l{display:flex;align-items:center;gap:8px}
+.ol-dot{width:8px;height:8px;border-radius:50%;background:#556}
+.ol-dot.on{background:#3cd070}
+.ol-badge{font-size:11px;font-weight:800;padding:3px 7px;border-radius:5px;letter-spacing:.05em}
+.ol-badge.host{background:#e67b20;color:#101822}
+.ol-badge.ready{background:#1f6f43;color:#d6ffe7}
+.ol-badge.wait{background:#2a394a;color:#b8c4d0}
+#mp_hud{position:fixed;top:16px;left:16px;z-index:8;background:#101822d8;border:1px solid #2b3f54;border-radius:10px;padding:10px 12px;min-width:210px;color:#ede3ca;font-size:13px;backdrop-filter:blur(6px)}
+#mp_hud[hidden]{display:none}
+.mp-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px;font-size:11px;font-weight:700;letter-spacing:.06em;color:#f4c446}
+.mp-row{display:flex;justify-content:space-between;gap:10px;padding:3px 4px;border-radius:4px}
+.mp-row.me{background:#1d2c3a;color:#ffcf85;font-weight:700}
+.mp-row.crash{color:#ff8a6b}
+.mp-leave{margin-top:6px;width:100%;padding:5px 8px;border-radius:6px;border:1px solid #354c66;background:#182433;color:#ede3ca;font:inherit;font-size:11px;font-weight:700;cursor:pointer}
+.mp-leave:hover{background:#c23b18;border-color:#e67b20}
+#mp_cd{position:fixed;inset:0;z-index:11;display:grid;place-items:center;font-size:clamp(64px,14vh,120px);font-weight:900;color:#f4c446;text-shadow:0 6px 32px #000c;pointer-events:none}
+#mp_cd[hidden]{display:none}
 </style></head>
 <body><canvas id="c"></canvas><div id="veil"></div>
 <div id="speed" class="hud"><span id="mph">0</span><small>mph</small></div><div id="points" class="hud"><span id="x"></span><span id="pts">0</span></div><div id="sl" class="hud"><span id="slm"></span></div>
@@ -48,5 +89,24 @@ canvas{display:block;width:100vw;height:100vh;touch-action:none}
 <div id="by"><b>Created by </b><a href="http://instagram.com/ayushman.dmg/" target="_blank" rel="noopener">@ayushman.dmg</a> on Instagram<span></span></div>
 <main id="start" hidden><div id="s_view"></div><header><h1>Coast Runner</h1><p>Beat Ash to the bottom</p></header>
 <div id="s_map" role="radiogroup" aria-label="Course"><svg aria-hidden="true"><polyline class="edge"/><polyline class="all"/><polyline class="lit"/><polyline class="done"/></svg></div>
-<section id="s_road"><h2 id="s_name"></h2><p id="s_say"></p><p id="s_sums"></p><div id="s_go"><button id="s_ride" type="button">Ride</button><span><kbd>space</kbd> ride &nbsp; <kbd>↑</kbd> <kbd>↓</kbd> choose a course</span></div><div id="s_load" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" hidden>Loading</div></section></main>
+<section id="s_road"><h2 id="s_name"></h2><p id="s_say"></p><p id="s_sums"></p><div id="s_go"><button id="s_ride" type="button">Ride</button><button id="s_online" type="button">Coast Runner Online</button><span><kbd>space</kbd> ride &nbsp; <kbd>↑</kbd> <kbd>↓</kbd> choose a course</span></div><div id="s_load" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" hidden>Loading</div></section></main>
+<section id="online" hidden><div class="ol-card">
+  <div id="ol_menu">
+    <div class="ol-top"><h2>COAST RUNNER ONLINE</h2><button id="ol_back" class="ol-btn" type="button">Back</button></div>
+    <p class="ol-sub">Up to 4 riders per room · Free Ride &amp; Competitive Race</p>
+    <div class="ol-field"><label for="ol_name">Rider Name</label><input id="ol_name" maxlength="16" placeholder="Ash" value="Rider"></div>
+    <div class="ol-field"><label>Create Room</label><div class="ol-row"><select id="ol_create_mode"><option value="competitive_race">Competitive Race</option><option value="free_ride">Free Ride</option></select><select id="ol_create_course"><option value="coast">Coast</option><option value="canyon">Canyon</option><option value="forest">Forest</option></select><button id="ol_create" class="ol-btn pri" type="button">Create Room</button></div></div>
+    <div class="ol-field"><label for="ol_join_code">Join Room</label><div class="ol-row"><input id="ol_join_code" maxlength="6" placeholder="Room Code (e.g. A7K2)" style="text-transform:uppercase"><button id="ol_join" class="ol-btn" type="button">Join Room</button><button id="ol_quick" class="ol-btn" type="button">Quick Match</button></div></div>
+  </div>
+  <div id="ol_lobby" hidden>
+    <div class="ol-top"><h2>ROOM LOBBY</h2><button id="ol_leave" class="ol-btn" type="button">Leave Room</button></div>
+    <div class="ol-code-box"><span>ROOM CODE</span><span id="ol_code" class="ol-code">----</span></div>
+    <div class="ol-row" style="margin-bottom:10px"><select id="ol_mode_sel"><option value="competitive_race">Competitive Race</option><option value="free_ride">Free Ride</option></select><select id="ol_course_sel"><option value="coast">Coast</option><option value="canyon">Canyon</option><option value="forest">Forest</option></select></div>
+    <div id="ol_slots" class="ol-slots"></div>
+    <div class="ol-row" style="justify-content:flex-end"><button id="ol_ready" class="ol-btn" type="button">Ready</button><button id="ol_start" class="ol-btn pri" type="button">Start Ride</button></div>
+  </div>
+  <p id="ol_err" class="ol-err" hidden></p>
+</div></section>
+<div id="mp_hud" hidden><div class="mp-head"><span id="mp_mode">RACE</span><span id="mp_code">----</span><span id="mp_ping">-- ms</span></div><div id="mp_cp" style="font-size:12px;font-weight:800;letter-spacing:.05em;color:#ffcf85;margin-bottom:6px">CHECKPOINT 0/6</div><div id="mp_list"></div><button id="mp_leave" class="mp-leave" type="button">Leave Room</button></div>
+<div id="mp_cd" hidden>3</div>
 <script type="module" src="main.js"></script></body></html>

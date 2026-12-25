@@ -1,0 +1,652 @@
+import { WebSocketServer } from 'ws';
+import { use, Path, FINISH, clamp } from './world.js';
+import { begin, Ride, START } from './game.js';
+import coast from './run-coast.js';
+import canyon from './run-canyon.js';
+import forest from './run-forest.js';
+
+const PORT = Number(process.env.WS_PORT || 8766);
+const MAX_PLAYERS = 4;
+const SIM_HZ = 60;
+const SNAP_HZ = 20;
+const HEARTBEAT_MS = 5000;
+const STALE_MS = 60000;
+const RESPAWN_DELAY_S = 2.2;
+const SAFE_RESPAWN_MS = 2000;
+
+// Prebuild immutable course paths on startup
+const COURSES = {};
+for (const run of [coast, canyon, forest]) {
+  use(run);
+  begin(run);
+  COURSES[run.name] = { run, path: new Path(), start: [...START], finish: FINISH };
+}
+use(coast);
+begin(coast);
+
+// 4-6 minute extended downhill races with 6 sequential checkpoints per course
+const RACE_CONFIG = {
+  coast: {
+    legs: 6,
+    midS: 560,
+    checkpoints: [
+      { id: 1, leg: 1, s: 560 },
+      { id: 2, leg: 2, s: 560 },
+      { id: 3, leg: 3, s: 560 },
+      { id: 4, leg: 4, s: 560 },
+      { id: 5, leg: 5, s: 560 },
+      { id: 6, leg: 6, s: COURSES.coast.finish }
+    ]
+  },
+  canyon: {
+    legs: 4,
+    midS: 720,
+    checkpoints: [
+      { id: 1, leg: 1, s: 720 },
+      { id: 2, leg: 2, s: 180 },
+      { id: 3, leg: 2, s: 720 },
+      { id: 4, leg: 3, s: 720 },
+      { id: 5, leg: 4, s: 720 },
+      { id: 6, leg: 4, s: COURSES.canyon.finish }
+    ]
+  },
+  forest: {
+    legs: 4,
+    midS: 820,
+    checkpoints: [
+      { id: 1, leg: 1, s: 820 },
+      { id: 2, leg: 2, s: 220 },
+      { id: 3, leg: 2, s: 820 },
+      { id: 4, leg: 3, s: 820 },
+      { id: 5, leg: 4, s: 820 },
+      { id: 6, leg: 4, s: COURSES.forest.finish }
+    ]
+  }
+};
+
+const rooms = new Map();
+let nextClientId = 1;
+
+function makeCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  do {
+    code = '';
+    for (let i = 0; i < 4; i++) code += chars[(Math.random() * chars.length) | 0];
+  } while (rooms.has(code));
+  return code;
+}
+
+function cleanName(raw, fallback) {
+  const s = String(raw || '').replace(/[^\w\s-]/g, '').trim().slice(0, 16);
+  return s || fallback;
+}
+
+function send(ws, msg) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg));
+}
+
+function broadcast(room, msg, exceptId = null) {
+  const raw = JSON.stringify(msg);
+  for (const p of room.players.values()) {
+    if (p.id !== exceptId && p.ws && p.ws.readyState === 1) p.ws.send(raw);
+  }
+}
+
+function roomPayload(room) {
+  const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
+  return {
+    type: 'room_state',
+    code: room.code,
+    hostId: room.hostId,
+    mode: room.mode,
+    course: room.course,
+    state: room.state,
+    maxPlayers: MAX_PLAYERS,
+    totalLegs: cfg.legs,
+    totalCheckpoints: cfg.checkpoints.length,
+    players: [...room.players.values()].map(p => ({
+      id: p.id,
+      slot: p.slot,
+      name: p.name,
+      ready: p.ready,
+      connected: p.connected,
+      isHost: p.id === room.hostId,
+      leg: p.leg,
+      checkpoints: p.checkpoints,
+      crashCount: p.crashCount,
+      bestTime: p.bestTime,
+      finishTime: p.finishTime,
+      finishRank: p.finishRank,
+      raceTime: +p.raceTime.toFixed(2)
+    }))
+  };
+}
+
+function assignSlot(room) {
+  const used = new Set([...room.players.values()].map(p => p.slot));
+  for (let i = 0; i < MAX_PLAYERS; i++) if (!used.has(i)) return i;
+  return 0;
+}
+
+function initPlayerRide(room, p, atStart = true, sOverride = null, vOverride = null, uOverride = 0) {
+  const c = COURSES[room.course] || COURSES.coast;
+  use(c.run);
+  begin(c.run);
+  const r = p.ride || new Ride(c.path, true);
+  r.path = c.path;
+  const offsets = [-1.4, -0.45, 0.45, 1.4];
+  const s = atStart ? c.start[0] : sOverride;
+  const v = atStart ? c.start[1] : vOverride;
+  const u = atStart ? offsets[p.slot % 4] : uOverride;
+  r.reset(s, v, u, 0);
+  r.mine = true;
+  p.ride = r;
+  p.input = { steer: 0, slide: false, tuck: false };
+  p.seq = 0;
+  p.crashTimer = 0;
+  p.respawning = false;
+  p.safeUntil = Date.now() + SAFE_RESPAWN_MS;
+  if (atStart) {
+    p.leg = 1;
+    p.checkpoints = 0;
+    p.raceTime = 0;
+    p.finishTime = 0;
+    p.finishRank = 0;
+  }
+}
+
+function leaveRoom(client) {
+  if (!client.roomCode) return;
+  const room = rooms.get(client.roomCode);
+  client.roomCode = null;
+  if (!room) return;
+  room.players.delete(client.id);
+  if (room.players.size === 0) {
+    if (room.countdownTimer) clearTimeout(room.countdownTimer);
+    rooms.delete(room.code);
+    return;
+  }
+  if (room.hostId === client.id) {
+    const nextHost = room.players.values().next().value;
+    room.hostId = nextHost.id;
+    nextHost.ready = true;
+  }
+  broadcast(room, roomPayload(room));
+}
+
+function startCountdownOrPlay(room) {
+  const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
+  room.tick = 0;
+  room.finishOrder = [];
+  for (const p of room.players.values()) {
+    p.crashCount = 0;
+    initPlayerRide(room, p, true);
+  }
+
+  if (room.mode === 'competitive_race') {
+    room.state = 'countdown';
+    broadcast(room, roomPayload(room));
+    broadcast(room, { type: 'countdown', seconds: 3, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+    room.countdownTimer = setTimeout(() => {
+      room.countdownTimer = null;
+      if (!rooms.has(room.code)) return;
+      room.state = 'playing';
+      room.startedAt = Date.now();
+      broadcast(room, { type: 'race_go', course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+      broadcast(room, roomPayload(room));
+    }, 3000);
+  } else {
+    room.state = 'playing';
+    room.startedAt = Date.now();
+    broadcast(room, roomPayload(room));
+    broadcast(room, { type: 'race_go', course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+  }
+}
+
+const wss = new WebSocketServer({ host: '127.0.0.1', port: PORT });
+console.log(`[Coast Runner Online] WebSocket server listening on ws://127.0.0.1:${PORT}`);
+
+wss.on('connection', ws => {
+  ws._lastPong = Date.now();
+  const client = {
+    id: `p${nextClientId++}`,
+    ws,
+    roomCode: null,
+    alive: true
+  };
+
+  send(ws, { type: 'welcome', playerId: client.id, serverTime: Date.now() });
+
+  ws.on('pong', () => {
+    client.alive = true;
+    ws._lastPong = Date.now();
+  });
+
+  ws.on('message', raw => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== 'object') return;
+    ws._lastPong = Date.now();
+
+    switch (msg.type) {
+      case 'ping':
+        send(ws, { type: 'pong', t: msg.t, st: Date.now() });
+        break;
+
+      case 'create_room': {
+        leaveRoom(client);
+        const code = makeCode();
+        const course = COURSES[msg.course] ? msg.course : 'coast';
+        const mode = msg.mode === 'competitive_race' ? 'competitive_race' : 'free_ride';
+        const room = {
+          code,
+          hostId: client.id,
+          mode,
+          course,
+          state: 'lobby',
+          tick: 0,
+          startedAt: 0,
+          countdownTimer: null,
+          finishOrder: [],
+          players: new Map()
+        };
+        const player = {
+          id: client.id,
+          ws,
+          slot: 0,
+          name: cleanName(msg.name, `Rider-${client.id}`),
+          ready: true,
+          connected: true,
+          ride: null,
+          input: { steer: 0, slide: false, tuck: false },
+          seq: 0,
+          leg: 1,
+          checkpoints: 0,
+          crashCount: 0,
+          bestTime: 0,
+          raceTime: 0,
+          finishTime: 0,
+          finishRank: 0,
+          crashTimer: 0,
+          respawning: false,
+          safeUntil: 0
+        };
+        room.players.set(client.id, player);
+        rooms.set(code, room);
+        client.roomCode = code;
+        send(ws, roomPayload(room));
+        break;
+      }
+
+      case 'join_room': {
+        const code = String(msg.code || '').toUpperCase().trim();
+        const room = rooms.get(code);
+        if (!room) {
+          send(ws, { type: 'error', code: 'room_not_found', message: `Room "${code}" not found.` });
+          break;
+        }
+        if (room.players.has(client.id)) {
+          send(ws, roomPayload(room));
+          break;
+        }
+        if (room.players.size >= MAX_PLAYERS) {
+          send(ws, { type: 'error', code: 'room_full', message: `Room ${code} is full (${MAX_PLAYERS}/${MAX_PLAYERS}).` });
+          break;
+        }
+        leaveRoom(client);
+        const player = {
+          id: client.id,
+          ws,
+          slot: assignSlot(room),
+          name: cleanName(msg.name, `Rider-${client.id}`),
+          ready: false,
+          connected: true,
+          ride: null,
+          input: { steer: 0, slide: false, tuck: false },
+          seq: 0,
+          leg: 1,
+          checkpoints: 0,
+          crashCount: 0,
+          bestTime: 0,
+          raceTime: 0,
+          finishTime: 0,
+          finishRank: 0,
+          crashTimer: 0,
+          respawning: false,
+          safeUntil: 0
+        };
+        room.players.set(client.id, player);
+        client.roomCode = code;
+        if (room.state === 'playing') {
+          initPlayerRide(room, player, true);
+          const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
+          send(ws, roomPayload(room));
+          send(ws, { type: 'race_go', course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+        } else {
+          broadcast(room, roomPayload(room));
+        }
+        break;
+      }
+
+      case 'quick_match': {
+        let target = null;
+        for (const r of rooms.values()) {
+          if (r.state === 'lobby' && r.players.size < MAX_PLAYERS) {
+            target = r;
+            break;
+          }
+        }
+        if (!target) {
+          send(ws, { type: 'error', code: 'no_open_rooms', message: 'No open rooms found. Create a room or join with a code.' });
+          break;
+        }
+        leaveRoom(client);
+        const player = {
+          id: client.id,
+          ws,
+          slot: assignSlot(target),
+          name: cleanName(msg.name, `Rider-${client.id}`),
+          ready: false,
+          connected: true,
+          ride: null,
+          input: { steer: 0, slide: false, tuck: false },
+          seq: 0,
+          leg: 1,
+          checkpoints: 0,
+          crashCount: 0,
+          bestTime: 0,
+          raceTime: 0,
+          finishTime: 0,
+          finishRank: 0,
+          crashTimer: 0,
+          respawning: false,
+          safeUntil: 0
+        };
+        target.players.set(client.id, player);
+        client.roomCode = target.code;
+        broadcast(target, roomPayload(target));
+        break;
+      }
+
+      case 'set_ready': {
+        const room = rooms.get(client.roomCode);
+        const p = room?.players.get(client.id);
+        if (!p) break;
+        p.ready = !!msg.ready;
+        broadcast(room, roomPayload(room));
+        break;
+      }
+
+      case 'set_mode': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id || room.state !== 'lobby') break;
+        if (msg.mode === 'free_ride' || msg.mode === 'competitive_race') room.mode = msg.mode;
+        if (COURSES[msg.course]) room.course = msg.course;
+        broadcast(room, roomPayload(room));
+        break;
+      }
+
+      case 'start_game': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id || room.state !== 'lobby') break;
+        if (room.mode === 'competitive_race') {
+          const unready = [...room.players.values()].filter(p => p.id !== room.hostId && !p.ready);
+          if (unready.length > 0) {
+            send(ws, { type: 'error', code: 'not_ready', message: 'All players must be ready for Competitive Race.' });
+            break;
+          }
+        }
+        startCountdownOrPlay(room);
+        break;
+      }
+
+      case 'return_lobby': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id) break;
+        if (room.countdownTimer) { clearTimeout(room.countdownTimer); room.countdownTimer = null; }
+        room.state = 'lobby';
+        for (const p of room.players.values()) p.ready = p.id === room.hostId;
+        broadcast(room, roomPayload(room));
+        break;
+      }
+
+      case 'input': {
+        const room = rooms.get(client.roomCode);
+        const p = room?.players.get(client.id);
+        if (!p || room.state !== 'playing') break;
+        const steer = Math.max(-1, Math.min(1, Number(msg.steer) || 0));
+        p.input = { steer, slide: !!msg.slide, tuck: !!msg.tuck };
+        p.seq = Number(msg.seq) || p.seq;
+        break;
+      }
+
+      case 'crash_notice': {
+        const room = rooms.get(client.roomCode);
+        const p = room?.players.get(client.id);
+        if (!p || room.state !== 'playing' || !p.ride || p.respawning || p.ride.crash > 0 || Date.now() < p.safeUntil) break;
+        const c = COURSES[room.course] || COURSES.coast;
+        use(c.run);
+        begin(c.run);
+        p.ride.tumble();
+        break;
+      }
+
+      // Client-sent checkpoint triggers are strictly validated against authoritative leg & s
+      case 'checkpoint_claim': {
+        const room = rooms.get(client.roomCode);
+        const p = room?.players.get(client.id);
+        if (!p || room.state !== 'playing' || !p.ride || room.mode !== 'competitive_race') break;
+        const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
+        const nextCp = cfg.checkpoints[p.checkpoints];
+        if (!nextCp || Number(msg.cp) !== nextCp.id || p.leg < nextCp.leg || (p.leg === nextCp.leg && p.ride.s < nextCp.s - 2)) {
+          send(ws, { type: 'error', code: 'invalid_checkpoint', message: `Rejected checkpoint ${msg.cp}.` });
+        }
+        break;
+      }
+
+      case 'leave_room':
+        leaveRoom(client);
+        send(ws, { type: 'left_room' });
+        break;
+    }
+  });
+
+  ws.on('close', () => leaveRoom(client));
+  ws.on('error', () => leaveRoom(client));
+});
+
+// Authoritative 60 Hz simulation step
+setInterval(() => {
+  const dt = 1 / SIM_HZ;
+  for (const room of rooms.values()) {
+    if (room.state !== 'playing') continue;
+    const c = COURSES[room.course] || COURSES.coast;
+    const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
+    use(c.run);
+    begin(c.run);
+    room.tick++;
+
+    for (const p of room.players.values()) {
+      const r = p.ride;
+      if (!r) continue;
+
+      if (r.crash > 0) {
+        if (!p.respawning) {
+          p.respawning = true;
+          p.crashTimer = 0;
+          p.crashCount++;
+          broadcast(room, { type: 'player_crashed', playerId: p.id, s: +r.s.toFixed(2), leg: p.leg });
+        }
+        p.crashTimer += dt;
+        if (p.crashTimer >= RESPAWN_DELAY_S) {
+          if (room.mode === 'competitive_race') {
+            // Competitive Race: reset ONLY this individual player to Leg 1 START, reset ONLY their checkpoints & timer
+            initPlayerRide(room, p, true);
+          } else {
+            // Free Ride: individual recovery near crash site on current leg
+            const respawnS = Math.max(c.start[0], Math.min(r.s, c.finish - 20));
+            initPlayerRide(room, p, false, respawnS, 18, 0);
+          }
+          broadcast(room, {
+            type: 'player_respawned',
+            playerId: p.id,
+            mode: room.mode,
+            leg: p.leg,
+            s: +p.ride.s.toFixed(3),
+            u: +p.ride.u.toFixed(3),
+            v: +p.ride.v.toFixed(3),
+            checkpoints: p.checkpoints,
+            raceTime: +p.raceTime.toFixed(3),
+            safeUntil: p.safeUntil
+          });
+        }
+        continue;
+      }
+
+      if (!p.finishTime) p.raceTime += dt;
+      r.step(dt, p.input);
+
+      // Authoritative sequential checkpoint validation
+      if (room.mode === 'competitive_race' && !p.finishTime) {
+        const nextCp = cfg.checkpoints[p.checkpoints];
+        if (nextCp && (p.leg > nextCp.leg || (p.leg === nextCp.leg && r.s >= nextCp.s))) {
+          p.checkpoints = nextCp.id;
+          broadcast(room, {
+            type: 'checkpoint_passed',
+            playerId: p.id,
+            cp: p.checkpoints,
+            total: cfg.checkpoints.length,
+            time: +p.raceTime.toFixed(2)
+          });
+        }
+      }
+
+      // Multi-leg continuous transition & finish validation
+      if (r.s >= c.finish && !p.finishTime) {
+        if (room.mode === 'competitive_race') {
+          if (p.leg < cfg.legs) {
+            p.leg++;
+            const keepV = Math.max(r.v, c.start[1]);
+            const keepU = clamp(r.u, -2.5, 2.5);
+            initPlayerRide(room, p, false, c.start[0], keepV, keepU);
+            broadcast(room, {
+              type: 'player_next_leg',
+              playerId: p.id,
+              leg: p.leg,
+              s: +p.ride.s.toFixed(3),
+              u: +p.ride.u.toFixed(3),
+              v: +p.ride.v.toFixed(3)
+            });
+          } else if (p.checkpoints >= cfg.checkpoints.length) {
+            // Validated finish after all sequential checkpoints
+            p.finishTime = p.raceTime;
+            if (!p.bestTime || p.finishTime < p.bestTime) p.bestTime = p.finishTime;
+            room.finishOrder.push(p.id);
+            p.finishRank = room.finishOrder.length;
+            broadcast(room, {
+              type: 'player_finished',
+              playerId: p.id,
+              name: p.name,
+              time: +p.finishTime.toFixed(2),
+              rank: p.finishRank,
+              checkpoints: p.checkpoints,
+              totalCheckpoints: cfg.checkpoints.length,
+              crashCount: p.crashCount,
+              bestTime: +p.bestTime.toFixed(2)
+            });
+            if (room.finishOrder.length >= room.players.size) {
+              room.state = 'finished';
+              broadcast(room, roomPayload(room));
+            }
+          }
+        } else {
+          // Free Ride: seamlessly loops legs so players can explore continuously
+          p.leg++;
+          const keepV = Math.max(r.v, c.start[1]);
+          const keepU = clamp(r.u, -2.5, 2.5);
+          initPlayerRide(room, p, false, c.start[0], keepV, keepU);
+          broadcast(room, {
+            type: 'player_next_leg',
+            playerId: p.id,
+            leg: p.leg,
+            s: +p.ride.s.toFixed(3),
+            u: +p.ride.u.toFixed(3),
+            v: +p.ride.v.toFixed(3)
+          });
+        }
+      }
+    }
+  }
+}, 1000 / SIM_HZ);
+
+// Compact 20 Hz snapshot broadcast
+setInterval(() => {
+  const now = Date.now();
+  for (const room of rooms.values()) {
+    if (room.state !== 'playing' && room.state !== 'finished') continue;
+    const c = COURSES[room.course] || COURSES.coast;
+    const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
+    const legLen = Math.max(1, c.finish - c.start[0]);
+    const snap = {
+      type: 'snapshot',
+      t: now,
+      tick: room.tick,
+      state: room.state,
+      totalLegs: cfg.legs,
+      totalCp: cfg.checkpoints.length,
+      players: [...room.players.values()].map(p => {
+        const r = p.ride;
+        if (!r) return null;
+        const totalS = (p.leg - 1) * legLen + Math.max(0, r.s - c.start[0]);
+        return {
+          id: p.id,
+          slot: p.slot,
+          name: p.name,
+          seq: p.seq,
+          leg: p.leg,
+          ts: +totalS.toFixed(2),
+          s: +r.s.toFixed(3),
+          u: +r.u.toFixed(3),
+          v: +r.v.toFixed(3),
+          vu: +r.vu.toFixed(3),
+          lean: +r.lean.toFixed(4),
+          slideW: +r.slideW.toFixed(3),
+          tuck: +r.tuck.toFixed(3),
+          steer: +p.input.steer.toFixed(3),
+          slide: p.input.slide ? 1 : 0,
+          crash: r.crash > 0 ? 1 : 0,
+          safe: now < p.safeUntil ? 1 : 0,
+          done: p.finishTime ? +p.finishTime.toFixed(3) : 0,
+          rt: +p.raceTime.toFixed(2),
+          cp: p.checkpoints,
+          cc: p.crashCount,
+          best: p.bestTime ? +p.bestTime.toFixed(2) : 0,
+          rank: p.finishRank,
+          cur: r.moves.cursors().map(cu => [cu.clip, +cu.t.toFixed(3), +cu.w.toFixed(3)])
+        };
+      }).filter(Boolean)
+    };
+    broadcast(room, snap);
+  }
+}, 1000 / SNAP_HZ);
+
+// Stale connection & heartbeat check
+setInterval(() => {
+  const now = Date.now();
+  for (const ws of wss.clients) {
+    if (ws.readyState !== 1) continue;
+    ws.ping();
+  }
+  for (const room of rooms.values()) {
+    for (const p of room.players.values()) {
+      if (now - p.ws._lastPong > STALE_MS) {
+        p.ws.terminate();
+      }
+    }
+  }
+}, HEARTBEAT_MS);

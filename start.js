@@ -1,6 +1,7 @@
 // The start screen: which road to ride. A picture of the chosen road fills the window, and beside it the whole mountain road runs from its top down to the sea, with that road lit. While it loads, the lit part fills from its start to its finish.
 import {ROADS,remember,best} from './roads.js';
 import LINES,{WIDE} from './lines.js';
+import {initOnline} from './online.js';
 const $=id=>document.getElementById(id),clamp=(x,a,b)=>Math.min(b,Math.max(a,x)),NS='http://www.w3.org/2000/svg';
 const PTS=LINES.map(l=>{const n=l.line.split(' ').map(Number),P=[];for(let i=0;i<n.length;i+=2)P.push([n[i],n[i+1]]);return P});
 // what comes after the files have arrived, and how far along it is
@@ -31,7 +32,7 @@ const step=d=>{const i=clamp(at+d,0,LINES.length-1);if(i!==at)set(i)};
 const ride=()=>{if(mode!=='pick')return;const name=LINES[at].name;remember(name);wait();start.picked=true;pick(name)};
 const wait=()=>{mode='load';$('start').classList.add('load');hide($('s_go'));show($('s_load'));removeEventListener('keydown',keys)};
 const KEYS={ArrowUp:-1,ArrowLeft:-1,KeyW:-1,KeyA:-1,ArrowDown:1,ArrowRight:1,KeyS:1,KeyD:1};
-const keys=e=>{if(e.metaKey||e.ctrlKey||e.altKey||mode!=='pick')return;if(e.code==='Enter'&&e.target.closest?.('a'))return;const d=KEYS[e.code];if(d){e.preventDefault();step(d);if(document.activeElement?.closest?.('#s_map'))$('s_map').querySelectorAll('button')[at].focus()}else if((e.code==='Space'||e.code==='Enter')&&!e.repeat){e.preventDefault();ride()}};
+const keys=e=>{if(e.metaKey||e.ctrlKey||e.altKey||mode!=='pick')return;const ol=$('online');if(ol&&!ol.hidden)return;if(e.code==='Enter'&&e.target.closest?.('a'))return;const d=KEYS[e.code];if(d){e.preventDefault();step(d);if(document.activeElement?.closest?.('#s_map'))$('s_map').querySelectorAll('button')[at].focus()}else if((e.code==='Space'||e.code==='Enter')&&!e.repeat){e.preventDefault();ride()}};
 // a gamepad: up and down choose, the lowest button rides
 let held=true;const pads=()=>{if(mode!=='pick')return;let d=0,go=false;for(const p of navigator.getGamepads?.()||[])if(p){const y=p.axes[1]||0,x=p.axes[0]||0,b=n=>p.buttons[n]?.pressed;if(y<-.6||x<-.6||b(12)||b(14))d=-1;else if(y>.6||x>.6||b(13)||b(15))d=1;if(b(0))go=true}if(!held){if(go)ride();else if(d)step(d)}held=!!(d||go);requestAnimationFrame(pads)};
 
@@ -43,7 +44,7 @@ const open=name=>{start.on=true;at=Math.max(0,LINES.findIndex(l=>l.name===name))
 export const start={on:false,picked:false,seen:null,   // seen: the pictures of all roads are there, or have taken too long
   get road(){return LINES[at].name},   // the one that is lit
   // shows every road and answers with the name of the one that is to be ridden
-  choose(name){open(name);mode='pick';addEventListener('keydown',keys);$('s_ride').onclick=ride;pads();return new Promise(f=>pick=f)},
+  choose(name){open(name);mode='pick';addEventListener('keydown',keys);$('s_ride').onclick=ride;initOnline(cName=>{if(mode!=='pick')return;const idx=LINES.findIndex(l=>l.name===cName);if(idx>=0)set(idx);remember(cName);wait();start.picked=true;pick(cName)});pads();return new Promise(f=>pick=f)},
   // the same picture without a choice, for an address that names the road
   only(name){open(name);wait()},
   fill(x){if(mode==='load'){share=Math.max(share,clamp(x,0,1)*FILES);light();$('s_load').setAttribute('aria-valuenow',Math.round(share*100))}},

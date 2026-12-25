@@ -5,6 +5,7 @@ import {clip} from './clip.js';
 import {FINISH,RUN} from './world.js';
 import {RoadMap} from './map.js';
 import {ROADS,keyOf,back} from './roads.js';import {start} from './start.js';
+import {net} from './net.js';
 const $=id=>document.getElementById(id),clamp=(x,a,b)=>Math.min(b,Math.max(a,x)),sst=(a,b,x)=>{x=clamp((x-a)/(b-a),0,1);return x*x*(3-2*x)},num=x=>Math.round(x).toLocaleString('en');
 
 export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,lab,size}){
@@ -38,7 +39,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   // ---------- keys, gamepad, touch
   const down=new Set(),K={ArrowLeft:'l',KeyA:'l',ArrowRight:'r',KeyD:'r',ArrowUp:'u',KeyW:'u',Space:'s',ArrowDown:'s',KeyS:'s',ShiftLeft:'s',ShiftRight:'s'};let mine=false,steer=0,paused=false,rides=0,downs=0;   // rides: how often the person has already come to the end of one, down or in the gravel. downs: how often down
   // hurry: a fall is over at .9 s. the jump keys ask for that from the moment the fall can be seen, a steering key only later, since most of those are still an answer to the bend
-  let hurry=false;const take=(again,k)=>{snd.wake();if(!again&&g.crash>(k==='s'||k==='u'?.35:.8))hurry=true;if(!again&&ended&&panel.shown&&k!=='l'&&k!=='r')restart();if(!mine){mine=true;$('tip').classList.add('off');$('clock').classList.remove('off');if(g.s>START[0]+85||g.ride!==road)restart();else g.ease()}};
+  let hurry=false;const take=(again,k)=>{snd.wake();if(!again&&g.crash>(k==='s'||k==='u'?.35:.8))hurry=true;if(!again&&ended&&panel.shown&&k!=='l'&&k!=='r'&&!(net.active||net.countdown>0))restart();if(!mine){mine=true;$('tip').classList.add('off');$('clock').classList.remove('off');if(g.s>START[0]+85||g.ride!==road)restart();else g.ease()}};
   const SIZES={1:[.7,30],2:[.85,30],3:[1,30],4:[.85,40],5:[.7,40]};   // for timing on another machine: with the F display open, 1 to 5 fix the drawing size and the pace, 6 turns building up to the screen's own pixels off and on
   // P or Escape holds the game, and any key goes on: a riding key rides at once, the others only let go
   // ---------- N, whenever nobody is riding: back to the start screen. whoever has just beaten Nico finds the next road picked there
@@ -74,7 +75,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   // road: the ride the person is on, the same one until Nico is beaten there. it is kept too, with the number its cars come from
   let road=top.r||(top.t?2:1),salt=Q.has('slow')?0:top.s??=Math.random()*1e5|0;if(top.t)downs=1;
   // his time belongs to the road: found when the road comes up, kept until he is beaten there
-  const meet=()=>{top.g=goalFor(road>1?top.t:undefined);top.l=0;top.r=road};if(!(top.r===road&&top.g))meet();const begin=()=>{g.ride=mine||demos<2?road:demos;g.salt=salt;g.goal=mine?goalOf(top.g,top.l):undefined;g.reset(...START);if(mine)g.ease()};
+  const meet=()=>{top.g=goalFor(road>1?top.t:undefined);top.l=0;top.r=road};if(!(top.r===road&&top.g))meet();const begin=()=>{const isOnline=!!(net.active||net.countdown>0);g.ride=mine||demos<2?road:demos;g.salt=salt;g.goal=isOnline?undefined:mine?goalOf(top.g,top.l):undefined;if(isOnline){g.mate=null;mine=true}g.reset(...START);if(isOnline){g.mine=true;g.ease()}else if(mine)g.ease()};
   let own=null;   // what the person's own keys ask for right now
   let ended=0;const panel={e:$('end'),shown:false};   // ended: seconds since the line
   // whether he was beaten and by how much, then the time, the points and one thing to tell others: the closest pass, or the top speed if no car came close
@@ -82,7 +83,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
     if(rec){if(newT)top.t=t;if(newP)top.p=sum;delete top.d;if(first){road++;next=true;meet()}else top.l++;keep();map.mark(0)}
     const put=(k,v,w,best)=>{$(k).textContent=v;$(k+'_').textContent=w;$(k+'_').classList.toggle('new',!!best)};$('e_who').textContent=!m?t.toFixed(1)+' s':first?'You beat Ash':'Ash wins';$('e_by').textContent=!m?'':`by ${lead<.1?Math.max(.01,lead).toFixed(2):lead.toFixed(1)} s`;
     put('e_t',`${t.toFixed(1)} s`,!rec||oldT===undefined?'time':newT?'your best time':`time, best ${oldT.toFixed(1)}`,newT&&oldT!==undefined);put('e_a',num(sum),!rec||oldP===undefined?'points':newP?'points, your most':`points, most ${num(oldP)}`,newP&&oldP!==undefined);
-    if(inch<=24)put('e_b',inch<12?`${inch} in`:`${Math.floor(inch/12)} ft${inch%12?` ${inch%12} in`:''}`,'closest pass');else put('e_b',`${Math.round(g.top*2.23694)} mph`,'top speed');$('e_do').textContent=first&&rec?'next ride':'same ride again';$('e_go').style.visibility=mine?'':'hidden'};
+    if(inch<=24)put('e_b',inch<12?`${inch} in`:`${Math.floor(inch/12)} ft${inch%12?` ${inch%12} in`:''}`,'closest pass');else put('e_b',`${Math.round(g.top*2.23694)} mph`,'top speed');$('e_do').textContent=first&&rec?'next ride':'same ride again';$('e_go').style.visibility=mine&&!(net.active||net.countdown>0)?'':'hidden'};
   // ---------- film a clip: C starts the ride over and records the live picture and sound at 1920 x 1080. C again, or the end of the road, stops it
   const saver=window.claude?.use?.('downloads');let dl=null;saver?.then?.(d=>dl=d,()=>{});const card=$('card');let prep=false,rolled=0;
   const filmed=()=>{filming=null;lit();if(!force)rate=best=fits();cv.style.objectFit='';fit();cut()};
@@ -124,17 +125,44 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   let live=Q.has('slow'),born=0,demos=1;const open=()=>{LOAD.push(['done',performance.now()/1e3]);live=true;begin();g.events.length=0;cut();fresh();lastNear=-9;slow=0;seen.length=0;fade=1;fadeTo=0;say('');if(!mine)$('tip').classList.remove('off');if(start.picked)snd.wake()};g.reset(...START);cut();if(live)open();
   // at most three pictures are under way at once, which only acts when the graphics card is really jammed. two cost a frame a second on the M1 Pro and cured no long picture. RIDE.line=0 takes the limit away
   let line=0;let LINE=+(Q.get('line')??0)||99;
+  net.onCheckpoint = m => { pop(`CHECKPOINT ${m.cp}/${m.total}`, `${m.time.toFixed(1)} s`, 1400, 1); };
+  net.onFinished = m => {
+    ended = 1e-6;
+    $('e_who').textContent = `Finished #${m.rank}`;
+    $('e_by').textContent = `${m.time.toFixed(2)} s · ${m.crashCount} crash${m.crashCount === 1 ? '' : 'es'}`;
+    const put = (k, v, w) => { $(k).textContent = v; $(k + '_').textContent = w; };
+    put('e_t', `${m.time.toFixed(2)} s`, m.bestTime ? `best ${m.bestTime.toFixed(2)} s` : 'race time');
+    put('e_a', `${m.checkpoints}/${m.totalCheckpoints}`, 'checkpoints');
+    put('e_b', `${m.crashCount}`, 'crashes');
+    $('e_go').style.visibility = 'hidden';
+    panel.shown = true;
+    panel.e.classList.remove('off');
+    document.body.classList.add('over');
+  };
   const loop=now=>{requestAnimationFrame(loop);pace(now);if(now-lastDraw<(1/rate-period*.6)*1000||line>=LINE)return;   // by the clock, not by counting refreshes: the browser leaves some out while the graphics card is busy
     const real=(now-lastDraw)/1000;lastDraw=now;show(now);if(!live&&(born+=Math.min(real,.5))>1.5)open();if(real>.25&&!Q.has('slow')||paused||testing||prep||document.hidden){return}
     const dt=filming&&now-rolled<1200?1/rate:Math.min(1,Math.max(1,Math.round(real/period))*period);ema+=(real-ema)*.05;if(live){log.push([g.s,real*1e3,work,parts,stats.gpu,stats.parts,now-told[1]<250?told[0]:'']);load.push(stats.gpu)}const begun=performance.now();seen.push(real);if(seen.length>120)seen.shift();
     if(!force&&best){const l=rates();if(rate>30){slow=real>1/rate+period*.6?slow+1:Math.max(0,slow-.12);if(slow>14){rate=l[Math.min(l.length-1,l.indexOf(rate)+1)]||30;slow=0}}}
-    const calm=ended?(1-(RUN.CALM??.76)*sst(0,.9,ended))*clamp((RUN.STOP-g.s)/14,0,1):1,n=Math.max(1,Math.ceil(dt*120-.01)),h=dt/n*calm;if(ended)ended+=dt;for(let i=0;i<n;i++){const a=mine?input(h):null;own=a;if(a&&rides&&g.guided&&(a.slide||Math.abs(a.steer)>.3))g.mine=true;g.step(h,!a?autopilot(g):g.guided?guide(a):a)};   // who has ridden before is in charge as soon as they steer
-    for(const[what,q,pts]of g.events.splice(0)){if(RUN.say?.(what,q,{g,snd,pop,mine,live},pts))continue;if(what==='near'){const two=g.time-lastNear<.5;lastNear=g.time;pop(`+${g.near.pts}`,two?'Between them':'Close pass');snd.horn(q.u<g.u?-1:1,g.near.pts/300)}else if(what==='mate'){if(mine)pop(`+${pts}`,'Past Ash',1300,1)}else if(what==='finish'){finish();if(mine){rides++;downs++}}else if(what==='clear'){if(mine)pop(`+${pts}`,q==='works'?'Through the roadworks':'Past the rocks')}else if(what==='stone'){if(live)snd.stone(q,g)}else if(what==='birds'){if(live)snd.birds()}else if(what==='cone'){if(live)snd.cone()}else if(what==='bump'){if(live)snd.bump(q,pts,g.mate.r.u<g.u?-1:1)}else if(what==='knock'){if(live&&!g.crash)snd.pebble(clamp(q*.85,.2,1))}else{if(!live)continue;snd.crash(g.fall);hurry=false;const far=Math.min(g.s,FINISH)-START[0];if(mine&&whole&&top.t===undefined&&!(top.d>=far)){top.d=far;keep();map.mark(START[0]+far)}
+    const isOnline=!!(net.active||net.countdown>0);
+    const calm=ended?(1-(RUN.CALM??.76)*sst(0,.9,ended))*clamp((RUN.STOP-g.s)/14,0,1):1,n=Math.max(1,Math.ceil(dt*120-.01)),h=dt/n*calm;if(ended)ended+=dt;
+    if(isOnline){
+      if(net.consumeRespawn(g)){cut();fresh();fadeTo=0;fade=0}
+      if(net.consumeNextLeg(g)){cut();fade=.55;fadeTo=0}
+      if(net.countdown>0){g.mine=true}
+      else if(!net.finishedInfo){
+        for(let i=0;i<n;i++){const a=input(h);own=a;g.mine=true;if(i===0)net.sendInput(a);g.step(h,a)}
+        net.reconcile(g);
+        if(g.crash>0)net.notifyCrash();
+      }
+    }else{
+      for(let i=0;i<n;i++){const a=mine?input(h):null;own=a;if(a&&rides&&g.guided&&(a.slide||Math.abs(a.steer)>.3))g.mine=true;g.step(h,!a?autopilot(g):g.guided?guide(a):a)}
+    }
+    for(const[what,q,pts]of g.events.splice(0)){if(isOnline&&what==='finish')continue;if(RUN.say?.(what,q,{g,snd,pop,mine,live},pts))continue;if(what==='near'){const two=g.time-lastNear<.5;lastNear=g.time;pop(`+${g.near.pts}`,two?'Between them':'Close pass');snd.horn(q.u<g.u?-1:1,g.near.pts/300)}else if(what==='mate'){if(mine)pop(`+${pts}`,'Past Ash',1300,1)}else if(what==='finish'){finish();if(mine){rides++;downs++}}else if(what==='clear'){if(mine)pop(`+${pts}`,q==='works'?'Through the roadworks':'Past the rocks')}else if(what==='stone'){if(live)snd.stone(q,g)}else if(what==='birds'){if(live)snd.birds()}else if(what==='cone'){if(live)snd.cone()}else if(what==='bump'){if(live)snd.bump(q,pts,g.mate.r.u<g.u?-1:1)}else if(what==='knock'){if(live&&!g.crash)snd.pebble(clamp(q*.85,.2,1))}else{if(!live)continue;snd.crash(g.fall);hurry=false;const far=Math.min(g.s,FINISH)-START[0];if(mine&&whole&&top.t===undefined&&!(top.d>=far)){top.d=far;keep();map.mark(START[0]+far)}
         // what he fell over. until the first ride to the end, a fall off the road says what to do about it
         const why=mine&&!downs&&{fast:'too fast for the bend, hold space sooner',cut:'too tight on the inside'}[g.why]||(g.fall.by?'into a car':g.fall.rock?'into a rock':g.fall.mate?'into Ash':'off the road');
         pop('Crashed',why+(mine&&rides<4?'\nspace: same ride again':''),mine&&rides<4?2600:1900,2);if(mine)rides++}}
     // a fall is watched until the body lies still, or until it has gone far down the bank. a key held all the while shortens it, one pressed during the fall ends it
-    if(g.crash>(hurry?.8:mine&&down.size?2.4:g.gone?2.2:4.6)||g.fall?.still>.5)fadeTo=fadeTo||1;
+    if(!isOnline&&(g.crash>(hurry?.8:mine&&down.size?2.4:g.gone?2.2:4.6)||g.fall?.still>.5))fadeTo=fadeTo||1;
     if(mine&&!downs&&!slid&&!g.crash){if(own.slide&&g.slideW>.5&&!g.guided)slid=true;else if(past(RUN.TIPS[1]))pop('Hold space','to slide through the bend')}
     if(mine&&!downs&&!tucked&&!g.crash){if(own.tuck&&g.tuck>.6&&!g.guided)tucked=true;else if(past(RUN.TIPS[0]))pop('Hold up','to tuck and go faster')}
     // both hairpins, for whoever has not come down yet, until they are round them, and is too fast for them
@@ -143,7 +171,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
     if(ended){if(!panel.shown&&ended>.35){panel.shown=true;panel.e.classList.remove('off');document.body.classList.add('over')}
       if(filming?.grab||filming?.stop&&!prep){if(ended>3.2)filming.stop()}else if(!mine&&ended>5)fadeTo=1}
     fade+=(fadeTo-fade)*(1-Math.exp(-dt*(fadeTo?g.crash||ended?11:5:rides?4.5:2.6)));if(fadeTo&&fade>.97){demos++;begin();cut();fadeTo=0;lastNear=-9;fresh();RIDES.push(log);if(RIDES.length>2)RIDES.shift();log=[];rise();if(rate<best&&tries<3){rate=best;tries++;slow=0}}veil.style.opacity=fade<.004?0:fade;
-    const view=g.view();view.slow=calm;const ridden=performance.now()-begun;frame(view,dt,g.time);if(LINE<99){line++;const done=()=>{line--};D.queue.onSubmittedWorkDone().then(done,done)}filming?.grab?.(dt);snd.set(g,dt,calm);if(!g.crash&&!ended)map.set(g);work=performance.now()-begun;const sp=stats.split;parts=work>30&&sp?` (ride ${ridden.toFixed(0)}, body ${sp[0].toFixed(0)}, shadows ${sp[1].toFixed(0)}, picture ${sp[2].toFixed(0)}, sending ${sp[3].toFixed(0)}, sound ${(work-ridden-sp[0]-sp[1]-sp[2]-sp[3]).toFixed(0)})`:'';
+    const view=g.view();if(isOnline){view.mate=net.primaryMateView(g);const gates=net.checkpointGates(g,FINISH);if(gates.length)view.loose=[...(view.loose||[]),...gates]}view.slow=calm;const ridden=performance.now()-begun;frame(view,dt,g.time);if(LINE<99){line++;const done=()=>{line--};D.queue.onSubmittedWorkDone().then(done,done)}filming?.grab?.(dt);snd.set(g,dt,calm);if(!g.crash&&!ended)map.set(g);work=performance.now()-begun;const sp=stats.split;parts=work>30&&sp?` (ride ${ridden.toFixed(0)}, body ${sp[0].toFixed(0)}, shadows ${sp[1].toFixed(0)}, picture ${sp[2].toFixed(0)}, sending ${sp[3].toFixed(0)}, sound ${(work-ridden-sp[0]-sp[1]-sp[2]-sp[3]).toFixed(0)})`:'';
     if(++shown%3===0&&mine&&!g.crash&&!ended)$('clock').firstChild.textContent=Math.max(0,g.time).toFixed(1);
     if(shown%3===0)RUN.hud?.(g,{mine,ended,map,snd,slow:calm});
     if(shown%6===0){$('mph').textContent=Math.round(g.v*2.23694);$('pts').textContent=num(g.score);{const n=g.crash||ended?0:g.chain,x=$('x');x.textContent=n>1?`x${n}`:'';x.style.opacity=n>1?clamp((4.5-(g.time-g.chainT))/1.2,.25,1):0}

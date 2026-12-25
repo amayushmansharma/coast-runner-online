@@ -1,0 +1,343 @@
+// Coast Runner Online — WebSocket client, 100ms remote interpolation, local prediction & reconciliation
+import { place, crown, clamp, mix } from './world.js';
+
+const INTERP_MS = 100;
+
+function matFromPath(path, s, u, lean = 0, slip = 0) {
+  const p = path.at(s);
+  const P = place(path, s, u, crown(u));
+  const h = p.h + slip;
+  const sh = Math.sin(h), ch = Math.cos(h);
+  const g = p.g;
+  const F = [sh, ch, -g];
+  const fl = Math.hypot(...F) || 1;
+  F[0] /= fl; F[1] /= fl; F[2] /= fl;
+  const R0 = [ch, -sh, 0];
+  const U0 = [
+    F[1] * R0[2] - F[2] * R0[1],
+    F[2] * R0[0] - F[0] * R0[2],
+    F[0] * R0[1] - F[1] * R0[0]
+  ];
+  const cl = Math.cos(lean), sl = Math.sin(lean);
+  const R = [0, 1, 2].map(i => R0[i] * cl - U0[i] * sl);
+  const U = [0, 1, 2].map(i => U0[i] * cl + R0[i] * sl);
+  const m = new Float32Array(16);
+  m[0] = R[0]; m[1] = R[1]; m[2] = R[2];
+  m[4] = F[0]; m[5] = F[1]; m[6] = F[2];
+  m[8] = U[0]; m[9] = U[1]; m[10] = U[2];
+  m[12] = P[0]; m[13] = P[1]; m[14] = P[2];
+  m[15] = 1;
+  return { m, P, r: R, f: F, s, u, up: U };
+}
+
+export class NetClient {
+  constructor() {
+    this.ws = null;
+    this.connected = false;
+    this.playerId = null;
+    this.room = null;
+    this.rtt = 0;
+    this.seq = 0;
+    this.active = false;
+    this.countdown = 0;
+    this.snaps = [];
+    this.pendingRespawn = null;
+    this.pendingLeg = null;
+    this.localLeg = 1;
+    this.crashSent = false;
+    this.finishedInfo = null;
+    this.onRoom = null;
+    this.onError = null;
+    this.onStart = null;
+    this.onCountdown = null;
+    this.onHud = null;
+    this.onCheckpoint = null;
+    this.onFinished = null;
+    this.pingTimer = null;
+    this.lastInputAt = 0;
+    this.lastInput = '';
+  }
+
+  connect() {
+    if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const url = `ws://${location.hostname || '127.0.0.1'}:8766`;
+      const ws = new WebSocket(url);
+      this.ws = ws;
+      const to = setTimeout(() => reject(new Error('Multiplayer server unreachable on port 8766')), 4000);
+      ws.onopen = () => {
+        clearTimeout(to);
+        this.connected = true;
+        this.pingTimer = setInterval(() => {
+          if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'ping', t: performance.now() }));
+        }, 2000);
+        resolve();
+      };
+      ws.onerror = () => {
+        clearTimeout(to);
+        this.connected = false;
+        reject(new Error('WebSocket connection failed (is node server.js running?)'));
+      };
+      ws.onclose = () => {
+        this.connected = false;
+        if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
+        if (this.room) {
+          this.onError?.('Disconnected from multiplayer server.');
+        }
+      };
+      ws.onmessage = ev => {
+        let msg;
+        try { msg = JSON.parse(ev.data); } catch { return; }
+        this.handle(msg);
+      };
+    });
+  }
+
+  send(obj) {
+    if (this.ws && this.ws.readyState === 1) {
+      this.ws.send(JSON.stringify(obj));
+    }
+  }
+
+  handle(msg) {
+    switch (msg.type) {
+      case 'welcome':
+        this.playerId = msg.playerId;
+        break;
+      case 'pong':
+        this.rtt = Math.round(performance.now() - msg.t);
+        break;
+      case 'error':
+        this.onError?.(msg.message || msg.code);
+        break;
+      case 'room_state':
+        this.room = msg;
+        this.onRoom?.(msg);
+        break;
+      case 'left_room':
+        this.room = null;
+        this.active = false;
+        this.snaps.length = 0;
+        this.onRoom?.(null);
+        break;
+      case 'countdown':
+        this.countdown = msg.seconds;
+        this.onCountdown?.(msg);
+        break;
+      case 'race_go':
+        this.countdown = 0;
+        this.active = true;
+        this.snaps.length = 0;
+        this.pendingRespawn = null;
+        this.pendingLeg = null;
+        this.localLeg = 1;
+        this.crashSent = false;
+        this.finishedInfo = null;
+        this.onStart?.(msg);
+        break;
+      case 'snapshot':
+        this.snaps.push({ localAt: performance.now(), data: msg });
+        if (this.snaps.length > 16) this.snaps.shift();
+        if (this.room) {
+          this.room.state = msg.state;
+        }
+        this.onHud?.(msg);
+        break;
+      case 'checkpoint_passed':
+        if (msg.playerId === this.playerId) {
+          this.onCheckpoint?.(msg);
+        }
+        break;
+      case 'player_next_leg':
+        if (msg.playerId === this.playerId) {
+          this.pendingLeg = msg;
+          this.localLeg = msg.leg;
+        }
+        break;
+      case 'player_finished':
+        if (msg.playerId === this.playerId) {
+          this.finishedInfo = msg;
+          this.onFinished?.(msg);
+        }
+        break;
+      case 'player_respawned':
+        if (msg.playerId === this.playerId) {
+          this.pendingRespawn = msg;
+          this.localLeg = msg.leg || 1;
+          this.crashSent = false;
+        }
+        break;
+    }
+  }
+
+  async createRoom({ name, mode, course }) {
+    await this.connect();
+    this.send({ type: 'create_room', name, mode, course });
+  }
+
+  async joinRoom({ code, name }) {
+    await this.connect();
+    this.send({ type: 'join_room', code, name });
+  }
+
+  async quickMatch({ name }) {
+    await this.connect();
+    this.send({ type: 'quick_match', name });
+  }
+
+  setReady(ready) { this.send({ type: 'set_ready', ready }); }
+  setMode(mode, course) { this.send({ type: 'set_mode', mode, course }); }
+  startGame() { this.send({ type: 'start_game' }); }
+  returnLobby() { this.send({ type: 'return_lobby' }); }
+  leaveRoom() { this.send({ type: 'leave_room' }); this.active = false; }
+
+  sendInput(inp) {
+    if (!this.active) return;
+    const now = performance.now();
+    const key = `${inp.steer.toFixed(2)}|${inp.slide ? 1 : 0}|${inp.tuck ? 1 : 0}`;
+    if (key !== this.lastInput || now - this.lastInputAt > 33) {
+      this.lastInput = key;
+      this.lastInputAt = now;
+      this.seq++;
+      this.send({ type: 'input', seq: this.seq, steer: +inp.steer.toFixed(3), slide: !!inp.slide, tuck: !!inp.tuck });
+    }
+  }
+
+  notifyCrash() {
+    if (!this.active || this.crashSent) return;
+    this.crashSent = true;
+    this.send({ type: 'crash_notice' });
+  }
+
+  consumeRespawn(g) {
+    const m = this.pendingRespawn;
+    if (!m) return false;
+    this.pendingRespawn = null;
+    g.reset(m.s, m.v, m.u, 0);
+    g.mine = true;
+    g.time = m.raceTime || 0;
+    return true;
+  }
+
+  consumeNextLeg(g) {
+    const m = this.pendingLeg;
+    if (!m) return false;
+    this.pendingLeg = null;
+    g.reset(m.s, m.v, m.u, 0);
+    g.mine = true;
+    return true;
+  }
+
+  reconcile(g) {
+    const latest = this.snaps.at(-1)?.data;
+    if (!latest) return;
+    const me = latest.players.find(p => p.id === this.playerId);
+    if (!me) return;
+    if (me.crash || g.crash > 0 || me.leg !== this.localLeg) return;
+    const ds = me.s - g.s;
+    const du = me.u - g.u;
+    const dv = me.v - g.v;
+    // Smooth reconciliation for small drift, hard snap if far out of sync
+    if (Math.abs(ds) > 5 || Math.abs(du) > 1.8) {
+      g.s = me.s; g.u = me.u; g.v = me.v; g.vu = me.vu;
+    } else {
+      if (Math.abs(ds) > 0.35) g.s += ds * 0.14;
+      if (Math.abs(du) > 0.12) g.u += du * 0.18;
+      if (Math.abs(dv) > 0.5) g.v += dv * 0.12;
+    }
+  }
+
+  // Visible 3D checkpoint gate pylons on the road shoulders (using P.cone)
+  checkpointGates(localRide, finishS) {
+    if (!this.active) return [];
+    const course = this.room?.course || 'coast';
+    const midS = course === 'canyon' ? 720 : course === 'forest' ? 820 : 560;
+    const gates = [midS, finishS];
+    const out = [];
+    for (const gs of gates) {
+      if (Math.abs(gs - localRide.s) > 180) continue;
+      for (const side of [-1, 1]) {
+        const P = place(localRide.path, gs, side * 4.15, crown(4.15));
+        out.push({
+          k: 4,
+          P,
+          q: [1, 0, 0, 0],
+          scale: 2.8,
+          r: 0.4,
+          c: 0.5,
+          up: 1,
+          o: (this._gateO ||= {})[`${gs}_${side}`] ||= {}
+        });
+      }
+    }
+    return out;
+  }
+
+  // Returns interpolated remote players for mini-map & 3D rendering
+  remotePlayers() {
+    if (this.snaps.length === 0) return [];
+    const target = performance.now() - INTERP_MS;
+    let a = this.snaps[0], b = this.snaps[this.snaps.length - 1];
+    for (let i = 0; i < this.snaps.length - 1; i++) {
+      if (this.snaps[i].localAt <= target && this.snaps[i + 1].localAt >= target) {
+        a = this.snaps[i];
+        b = this.snaps[i + 1];
+        break;
+      }
+    }
+    const span = Math.max(1, b.localAt - a.localAt);
+    const t = clamp((target - a.localAt) / span, 0, 1);
+    const mapA = new Map(a.data.players.map(p => [p.id, p]));
+    const out = [];
+    for (const pb of b.data.players) {
+      if (pb.id === this.playerId) continue;
+      const pa = mapA.get(pb.id) || pb;
+      out.push({
+        id: pb.id,
+        name: pb.name,
+        slot: pb.slot,
+        s: mix(pa.s, pb.s, t),
+        u: mix(pa.u, pb.u, t),
+        v: mix(pa.v, pb.v, t),
+        vu: mix(pa.vu, pb.vu, t),
+        lean: mix(pa.lean, pb.lean, t),
+        slideW: mix(pa.slideW, pb.slideW, t),
+        tuck: mix(pa.tuck, pb.tuck, t),
+        crash: pb.crash,
+        cur: pb.cur.map(([clip, ct, w]) => ({ clip, t: ct, w }))
+      });
+    }
+    return out;
+  }
+
+  // Builds a view.mate object for the nearest visible remote player so main.js renders them in full 3D
+  primaryMateView(localRide) {
+    const remotes = this.remotePlayers();
+    if (!remotes.length) return null;
+    let best = null, bestD = 1e9;
+    for (const p of remotes) {
+      const d = Math.abs(p.s - localRide.s);
+      if (d < bestD) { bestD = d; best = p; }
+    }
+    if (!best || bestD > 160) return null;
+    const slip = Math.atan2(best.vu, Math.max(best.v, 1));
+    const r = matFromPath(localRide.path, best.s, best.u, best.lean, slip);
+    return {
+      t: localRide.time + 60,
+      r,
+      cur: best.cur.length ? best.cur : [{ clip: 0, t: 0.5, w: 1 }],
+      life: null,
+      lean: best.lean,
+      v: best.v,
+      s: best.s,
+      grit: 0,
+      depth: best.slideW,
+      side: best.slideW > 0.1 ? 1 : -1
+    };
+  }
+}
+
+export const net = new NetClient();
+window.NET = net;
