@@ -24,6 +24,8 @@ function renderRoom(room) {
   menu.hidden = true;
   lobby.hidden = false;
   $('ol_code').textContent = room.code;
+  const cnt = $('ol_count');
+  if (cnt) cnt.textContent = `${room.players.length}/${room.maxPlayers || 4}`;
   $('ol_mode_sel').value = room.mode;
   $('ol_course_sel').value = room.course;
 
@@ -115,8 +117,28 @@ export function initOnline(onRaceStart) {
   $('ol_quick').onclick = async () => {
     setErr('');
     try {
-      await net.quickMatch({ name: getName() });
+      await net.quickMatch({
+        name: getName(),
+        mode: $('ol_create_mode').value,
+        course: $('ol_create_course').value
+      });
     } catch (e) { setErr(e.message); }
+  };
+
+  $('ol_cancel_match')?.addEventListener('click', () => {
+    net.cancelMatch();
+  });
+
+  net.onMatchStatus = st => {
+    const box = $('ol_match_box');
+    if (!box) return;
+    if (!st || !st.queued) {
+      box.hidden = true;
+      if (st?.timeout) setErr(st.timeout);
+      return;
+    }
+    box.hidden = false;
+    $('ol_match_txt').textContent = `Searching for riders (${st.count} in queue)...`;
   };
 
   $('ol_ready').onclick = () => {
@@ -257,6 +279,6 @@ export function updateOnlineHud(snap) {
   const diagEl = $('mp_diag');
   if (diagEl) {
     const d = net.diagnostics();
-    diagEl.textContent = `${d.simHz}/${d.snapHz}Hz · slots ${d.activeSlots}/${d.remotes} · drift ${d.driftS}m`;
+    diagEl.textContent = d.reconnect.startsWith('reconnecting') ? d.reconnect : `${d.simHz}Hz · ${d.players}/4 riders`;
   }
 }

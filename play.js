@@ -136,9 +136,12 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
     put('e_t', `${m.time.toFixed(2)} s`, m.bestTime ? `best ${m.bestTime.toFixed(2)} s` : 'race time');
     put('e_a', `${m.checkpoints}/${m.totalCheckpoints}`, 'checkpoints');
     put('e_b', `${m.crashCount}`, 'crashes');
-    $('e_do').textContent = 'leave room';
+    $('e_do').textContent = net.room?.hostId === net.playerId ? 'return to lobby' : 'leave room';
     $('e_go').style.visibility = '';
-    $('e_go').onclick = () => { net.leaveRoom(); location.reload(); };
+    $('e_go').onclick = () => {
+      if (net.room?.hostId === net.playerId) { net.returnLobby(); setTimeout(() => location.reload(), 200); }
+      else { net.leaveRoom(); location.reload(); }
+    };
     panel.shown = true;
     panel.e.classList.remove('off');
     document.body.classList.add('over');

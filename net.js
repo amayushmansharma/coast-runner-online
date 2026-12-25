@@ -74,6 +74,7 @@ export class NetClient {
     this.activeSlots = 0;
     this.onRoom = null;
     this.onError = null;
+    this.onMatchStatus = null;
     this.onPrepare = null;
     this.onLoadingStatus = null;
     this.onStart = null;
@@ -150,7 +151,17 @@ export class NetClient {
         break;
       case 'room_state':
         this.room = msg;
+        this.onMatchStatus?.(null);
         this.onRoom?.(msg);
+        break;
+      case 'match_queued':
+        this.onMatchStatus?.({ queued: true, count: msg.count || 1 });
+        break;
+      case 'match_cancelled':
+        this.onMatchStatus?.({ queued: false });
+        break;
+      case 'match_timeout':
+        this.onMatchStatus?.({ queued: false, timeout: msg.message });
         break;
       case 'left_room':
         this.room = null;
@@ -268,9 +279,13 @@ export class NetClient {
     this.send({ type: 'join_room', code, name, sessionId: this.sessionId });
   }
 
-  async quickMatch({ name }) {
+  async quickMatch({ name, mode, course }) {
     await this.connect();
-    this.send({ type: 'quick_match', name, sessionId: this.sessionId });
+    this.send({ type: 'quick_match', name, mode, course, sessionId: this.sessionId });
+  }
+
+  cancelMatch() {
+    this.send({ type: 'cancel_match' });
   }
 
   setReady(ready) { this.send({ type: 'set_ready', ready }); }
