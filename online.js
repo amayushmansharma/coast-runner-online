@@ -216,6 +216,16 @@ export function initOnline(onRaceStart) {
   };
 
   net.onError = msg => setErr(msg);
+  net.onReconnectState = state => {
+    const diagEl = $('mp_diag');
+    if (!diagEl) return;
+    if (state && (state.startsWith('reconnecting') || state === 'failed')) {
+      diagEl.textContent = state === 'failed' ? 'connection lost' : state;
+    } else if (state === 'connected') {
+      const d = net.diagnostics();
+      diagEl.textContent = `${d.simHz}Hz · ${d.players}/4 riders`;
+    }
+  };
   net.onRoomNotice = text => pushFeed(text, '#f4c446');
   net.onOtherCrash = m => {
     const p = net.room?.players?.find(x => x.id === m.playerId);
@@ -302,7 +312,6 @@ export function updateOnlineHud(snap) {
   const meIdx = sorted.findIndex(p => p.id === net.playerId);
   const me = sorted[meIdx];
   const totalCp = snap.totalCp || net.room?.totalCheckpoints || 6;
-  const totalLegs = snap.totalLegs || net.room?.totalLegs || 6;
   const cpEl = $('mp_cp');
   if (cpEl && me) {
     const isRace = net.room?.mode === 'competitive_race';

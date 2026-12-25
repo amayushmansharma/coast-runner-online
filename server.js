@@ -178,6 +178,17 @@ function clearRoomTimers(room) {
   if (room.loadingTimer) { clearTimeout(room.loadingTimer); room.loadingTimer = null; }
 }
 
+function evictStaleSession(sid, keepClientId = null) {
+  if (!sid) return;
+  for (const room of rooms.values()) {
+    for (const p of [...room.players.values()]) {
+      if (p.sessionId === sid && p.id !== keepClientId && !p.connected) {
+        leaveRoom({ id: p.id, roomCode: room.code });
+      }
+    }
+  }
+}
+
 function handleDisconnect(client) {
   removeFromQueue(client.id, client.sessionId);
   if (!client.roomCode) return;
@@ -186,6 +197,8 @@ function handleDisconnect(client) {
   if (!room) return;
   const p = room.players.get(client.id);
   if (!p) return;
+  // Ignore close events from a superseded socket after reconnect
+  if (p.ws && p.ws !== client.ws) return;
   if (room.state === 'lobby') {
     leaveRoom({ id: client.id, roomCode: room.code });
     return;
@@ -223,7 +236,7 @@ function leaveRoom(client) {
   } else if (p?.name) {
     broadcast(room, { type: 'room_notice', text: `${p.name} left` });
   }
-  if (room.state === 'playing' && room.mode === 'competitive_race' && room.players.size > 0 && room.finishOrder.length >= room.players.size) {
+  if (room.state === 'playing' && room.mode === 'competitive_race' && room.players.size > 0 && [...room.players.values()].every(x => x.finishTime > 0)) {
     room.state = 'finished';
   }
   broadcast(room, roomPayload(room));
@@ -315,7 +328,9 @@ const MIME = {
 const GZIP_EXT = new Set(['.html', '.js', '.css', '.json', '.svg']);
 const httpServer = http.createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
-  let rel = decodeURIComponent(urlPath === '/' ? '/index.html' : urlPath);
+  let rel;
+  try { rel = decodeURIComponent(urlPath === '/' ? '/index.html' : urlPath); }
+  catch { res.writeHead(400); res.end('Bad request'); return; }
   const filePath = path.resolve(ROOT, '.' + rel);
   if (!filePath.startsWith(ROOT + path.sep) && filePath !== ROOT) {
     res.writeHead(403); res.end('Forbidden'); return;
@@ -398,7 +413,9 @@ wss.on('connection', ws => {
           for (const p of room.players.values()) {
             if (p.sessionId === sid) {
               if (p.disconnectTimer) { clearTimeout(p.disconnectTimer); p.disconnectTimer = null; }
+              const oldWs = p.ws;
               p.ws = ws;
+              if (oldWs && oldWs !== ws) { try { oldWs.terminate(); } catch {} }
               p.connected = true;
               client.id = p.id;
               client.roomCode = room.code;
@@ -423,6 +440,8 @@ wss.on('connection', ws => {
       }
 
       case 'create_room': {
+        const sid = String(msg.sessionId || client.sessionId || '').slice(0, 48);
+        evictStaleSession(sid, client.id);
         leaveRoom(client);
         const code = makeCode();
         const course = COURSES[msg.course] ? msg.course : 'coast';
@@ -443,7 +462,7 @@ wss.on('connection', ws => {
         };
         const player = {
           id: client.id,
-          sessionId: String(msg.sessionId || client.sessionId || '').slice(0, 48),
+          sessionId: sid,
           ws,
           slot: 0,
           name: cleanName(msg.name, `Rider-${client.id}`),
@@ -493,10 +512,12 @@ wss.on('connection', ws => {
           send(ws, { type: 'error', code: 'race_in_progress', message: 'Competitive Race is already in progress.' });
           break;
         }
+        const sid = String(msg.sessionId || client.sessionId || '').slice(0, 48);
+        evictStaleSession(sid, client.id);
         leaveRoom(client);
         const player = {
           id: client.id,
-          sessionId: String(msg.sessionId || client.sessionId || '').slice(0, 48),
+          sessionId: sid,
           ws,
           slot: assignSlot(room),
           name: cleanName(msg.name, `Rider-${client.id}`),
@@ -554,6 +575,7 @@ wss.on('connection', ws => {
           }
         }
         if (target) {
+          evictStaleSession(sid, client.id);
           leaveRoom(client);
           const player = {
             id: client.id,
@@ -579,9 +601,11 @@ wss.on('connection', ws => {
           };
           target.players.set(client.id, player);
           client.roomCode = target.code;
+          broadcast(target, { type: 'room_notice', text: `${player.name} joined` }, client.id);
           broadcast(target, roomPayload(target));
           break;
         }
+        evictStaleSession(sid, client.id);
         leaveRoom(client);
         matchQueue.push({
           client,
@@ -713,7 +737,7 @@ wss.on('connection', ws => {
           p.clientReady = true;
           if (room.state === 'loading') {
             maybeFinishLoadingBarrier(room);
-          } else if (room.state === 'playing' && p.ride) {
+          } else if (room.state === 'playing' && p.ride && p.leg === 1 && p.checkpoints === 0 && p.raceTime === 0) {
             p.crashCount = 0;
             initPlayerRide(room, p, true);
           }
@@ -737,7 +761,7 @@ wss.on('connection', ws => {
       case 'crash_notice': {
         const room = rooms.get(client.roomCode);
         const p = room?.players.get(client.id);
-        if (!p || room.state !== 'playing' || !p.ride || p.respawning || p.ride.crash > 0 || Date.now() < p.safeUntil) break;
+        if (!p || room.state !== 'playing' || !p.ride || p.finishTime > 0 || p.respawning || p.ride.crash > 0 || Date.now() < p.safeUntil) break;
         const c = COURSES[room.course] || COURSES.coast;
         use(c.run);
         begin(c.run);
@@ -876,7 +900,7 @@ setInterval(() => {
               crashCount: p.crashCount,
               bestTime: +p.bestTime.toFixed(2)
             });
-            if (room.finishOrder.length >= room.players.size) {
+            if ([...room.players.values()].every(x => x.finishTime > 0)) {
               room.state = 'finished';
               broadcast(room, roomPayload(room));
             }
@@ -904,15 +928,6 @@ setInterval(() => {
 // Compact 20 Hz snapshot broadcast
 setInterval(() => {
   const now = Date.now();
-  for (let i = matchQueue.length - 1; i >= 0; i--) {
-    const q = matchQueue[i];
-    if (!q.ws || q.ws.readyState !== 1) {
-      matchQueue.splice(i, 1);
-    } else if (now - q.enqueuedAt > 20000) {
-      matchQueue.splice(i, 1);
-      send(q.ws, { type: 'match_timeout', message: 'No other riders found right now. Try creating a room!' });
-    }
-  }
   for (const room of rooms.values()) {
     if (room.state !== 'playing' && room.state !== 'finished') continue;
     const c = COURSES[room.course] || COURSES.coast;

@@ -88,6 +88,7 @@ export class NetClient {
     this.onRoomNotice = null;
     this.onFinished = null;
     this.onOtherFinished = null;
+    this.onReconnectState = null;
     this.pendingResume = null;
     this.pingTimer = null;
     this.lastInputAt = 0;
@@ -110,6 +111,7 @@ export class NetClient {
         this.manualLeave = false;
         this.reconnectAttempts = 0;
         this.reconnectState = 'connected';
+        this.onReconnectState?.(this.reconnectState);
         this.send({ type: 'hello', sessionId: this.sessionId });
         if (this.pingTimer) clearInterval(this.pingTimer);
         this.pingTimer = setInterval(() => {
@@ -130,6 +132,7 @@ export class NetClient {
           this.scheduleReconnect();
         } else {
           this.reconnectState = 'disconnected';
+          this.onReconnectState?.(this.reconnectState);
         }
       };
       ws.onmessage = ev => {
@@ -174,6 +177,16 @@ export class NetClient {
       case 'left_room':
         this.room = null;
         this.active = false;
+        this.waitingBarrier = false;
+        this.countdown = 0;
+        this.roomSalt = null;
+        this.lastSnapTick = 0;
+        this.lastSnapAt = 0;
+        this.pendingRespawn = null;
+        this.pendingLeg = null;
+        this.pendingResume = null;
+        this.finishedInfo = null;
+        this.crashSent = false;
         this.snaps.length = 0;
         this.onRoom?.(null);
         break;
@@ -283,14 +296,17 @@ export class NetClient {
   }
 
   scheduleReconnect() {
-    if (this.reconnectTimer || this.manualLeave || this.reconnectAttempts >= 5) {
+    if (this.reconnectTimer || this.manualLeave) return;
+    if (this.reconnectAttempts >= 5) {
       this.reconnectState = 'failed';
+      this.onReconnectState?.(this.reconnectState);
       this.onError?.('Connection lost. Please rejoin.');
       return;
     }
     const delay = Math.min(8000, 500 * Math.pow(2, this.reconnectAttempts));
     this.reconnectAttempts++;
     this.reconnectState = `reconnecting (${this.reconnectAttempts}/5)`;
+    this.onReconnectState?.(this.reconnectState);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connect().catch(() => this.scheduleReconnect());
@@ -326,6 +342,12 @@ export class NetClient {
     this.send({ type: 'leave_room' });
     this.active = false;
     this.waitingBarrier = false;
+    this.countdown = 0;
+    this.pendingRespawn = null;
+    this.pendingLeg = null;
+    this.pendingResume = null;
+    this.finishedInfo = null;
+    this.crashSent = false;
   }
 
   sendInput(inp, score = 0) {
