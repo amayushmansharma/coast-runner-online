@@ -372,16 +372,17 @@ export class NetClient {
     for (const pb of b.data.players) {
       if (pb.id === this.playerId) continue;
       const pa = mapA.get(pb.id) || pb;
+      const cont = (pa.leg || 1) === (pb.leg || 1) && Math.abs(pb.s - pa.s) <= 40;
       out.push({
         id: pb.id,
         name: pb.name,
         slot: pb.slot,
         leg: pb.leg || 1,
-        s: mix(pa.s, pb.s, t),
-        u: mix(pa.u, pb.u, t),
+        s: cont ? mix(pa.s, pb.s, t) : pb.s,
+        u: cont ? mix(pa.u, pb.u, t) : pb.u,
         v: mix(pa.v, pb.v, t),
         vu: mix(pa.vu, pb.vu, t),
-        lean: mix(pa.lean, pb.lean, t),
+        lean: cont ? mix(pa.lean, pb.lean, t) : pb.lean,
         slideW: mix(pa.slideW, pb.slideW, t),
         tuck: mix(pa.tuck, pb.tuck, t),
         crash: pb.crash,
