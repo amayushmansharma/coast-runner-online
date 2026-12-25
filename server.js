@@ -459,7 +459,13 @@ wss.on('connection', ws => {
       case 'client_ready': {
         const room = rooms.get(client.roomCode);
         const p = room?.players.get(client.id);
-        if (p) p.clientReady = true;
+        if (p && !p.clientReady) {
+          p.clientReady = true;
+          if (room.state === 'playing' && p.ride) {
+            p.crashCount = 0;
+            initPlayerRide(room, p, true);
+          }
+        }
         break;
       }
 
@@ -522,7 +528,7 @@ setInterval(() => {
     for (const p of room.players.values()) {
       const r = p.ride;
       if (!r) continue;
-      if (!p.clientReady && Date.now() - room.startedAt < 15000) continue;
+      if (!p.clientReady && Date.now() - room.startedAt < 90000) continue;
 
       if (r.crash > 0) {
         if (!p.respawning) {
@@ -543,9 +549,9 @@ setInterval(() => {
               initPlayerRide(room, p, true);
             }
           } else {
-            // Free Ride: individual recovery near crash site on current leg
-            const respawnS = Math.max(c.start[0], Math.min(r.s, c.finish - 20));
-            initPlayerRide(room, p, false, respawnS, 18, 0);
+            // Free Ride: individual recovery 18m before crash site on current leg
+            const respawnS = Math.max(c.start[0], Math.min(r.s - 18, c.finish - 20));
+            initPlayerRide(room, p, false, respawnS, 14, 0);
           }
           broadcast(room, {
             type: 'player_respawned',
