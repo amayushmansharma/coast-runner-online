@@ -91,6 +91,12 @@ export function initOnline(onRaceStart) {
     setErr('');
     panel.hidden = true;
   };
+  addEventListener('keydown', e => {
+    if (e.code === 'Escape' && !panel.hidden && $('ol_lobby')?.hidden) {
+      setErr('');
+      panel.hidden = true;
+    }
+  });
 
   const getName = () => ($('ol_name').value || '').trim() || 'Rider';
 

@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "loom": {
+      "command": "loom",
+      "args": [
+        "mcp"
+      ],
+      "env": {
+        "LOOM_HUB_URL": "http://178.92.120.71:4500"
+      }
+    }
+  }
+}
