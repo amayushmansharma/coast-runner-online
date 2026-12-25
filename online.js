@@ -152,6 +152,10 @@ export function initOnline(onRaceStart) {
     } catch (e) { setErr(e.message); }
   };
 
+  $('ol_join_code')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); $('ol_join').click(); }
+  });
+
   $('ol_quick').onclick = async () => {
     setErr('');
     try {

@@ -75,7 +75,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   // road: the ride the person is on, the same one until Nico is beaten there. it is kept too, with the number its cars come from
   let road=top.r||(top.t?2:1),salt=Q.has('slow')?0:top.s??=Math.random()*1e5|0;if(top.t)downs=1;
   // his time belongs to the road: found when the road comes up, kept until he is beaten there
-  const meet=()=>{top.g=goalFor(road>1?top.t:undefined);top.l=0;top.r=road};if(!(top.r===road&&top.g))meet();const begin=()=>{const isOnline=!!(net.waitingBarrier||net.active||net.countdown>0);g.ride=isOnline?1:mine||demos<2?road:demos;g.salt=isOnline&&net.roomSalt!=null?net.roomSalt:salt;g.goal=isOnline?undefined:mine?goalOf(top.g,top.l):undefined;if(isOnline){g.mate=null;mine=true}g.reset(...START);if(isOnline){g.mine=true;g.ease()}else if(mine)g.ease()};
+  const meet=()=>{top.g=goalFor(road>1?top.t:undefined);top.l=0;top.r=road};if(!(top.r===road&&top.g))meet();const begin=()=>{const isOnline=!!(net.waitingBarrier||net.active||net.countdown>0);g.ride=isOnline?1:mine||demos<2?road:demos;g.salt=isOnline&&net.roomSalt!=null?net.roomSalt:salt;g.goal=isOnline?undefined:mine?goalOf(top.g,top.l):undefined;if(isOnline){g.mate=null;mine=true}g.reset(...START,0,isOnline);if(isOnline){g.mine=true}else if(mine)g.ease()};
   let own=null;   // what the person's own keys ask for right now
   let ended=0;const panel={e:$('end'),shown:false};   // ended: seconds since the line
   // whether he was beaten and by how much, then the time, the points and one thing to tell others: the closest pass, or the top speed if no car came close
@@ -136,6 +136,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
     const line = rows.map(p => p.done > 0 ? `#${p.rank} ${p.name} ${p.done.toFixed(1)}s` : `${p.name} (CP ${p.cp || 0})`).join(' · ');
     const full = racing > 0 ? `${line}\nWAITING FOR ${racing} RIDER${racing === 1 ? '' : 'S'}...` : `${line}\nRACE COMPLETE`;
     if (full !== lastFinishText) { lastFinishText = full; $('e_by').textContent = full; }
+    $('e_do').textContent = net.room?.hostId === net.playerId ? 'rematch in lobby' : 'leave room';
   };
   net.onFinished = m => {
     ended = 1e-6;

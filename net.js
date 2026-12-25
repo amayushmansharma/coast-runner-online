@@ -377,13 +377,16 @@ export class NetClient {
     if (!m) return false;
     this.pendingRespawn = null;
     const keepScore = g.score || 0, keepSlides = g.slides || 0, keepPasses = g.passes || 0;
-    const keepChain = g.chain || 0, keepChainT = g.chainT ?? -9;
-    g.reset(m.s, m.v, m.u, 0);
+    const keepChain = g.chain || 0, keepChainT = g.chainT ?? -9, keepTop = g.top || 0;
+    g.reset(m.s, m.v, m.u, 0, true);
     g.score = keepScore;
     g.slides = keepSlides;
     g.passes = keepPasses;
     g.chain = keepChain;
     g.chainT = keepChainT;
+    g.top = keepTop;
+    g.hit = 0;
+    g.push = 0;
     g.crash = 0;
     g.fall = null;
     g.mine = true;
@@ -395,7 +398,17 @@ export class NetClient {
     const m = this.pendingLeg;
     if (!m) return false;
     this.pendingLeg = null;
-    g.reset(m.s, m.v, m.u, 0);
+    const keepScore = g.score || 0, keepSlides = g.slides || 0, keepPasses = g.passes || 0;
+    const keepChain = g.chain || 0, keepChainT = g.chainT ?? -9, keepTime = g.time || 0, keepTop = g.top || 0;
+    g.reset(m.s, m.v, m.u, 0, true);
+    g.score = keepScore;
+    g.slides = keepSlides;
+    g.passes = keepPasses;
+    g.chain = keepChain;
+    g.chainT = keepChainT;
+    g.time = keepTime;
+    g.top = keepTop;
+    g.hit = 0;
     g.mine = true;
     return true;
   }
@@ -404,7 +417,9 @@ export class NetClient {
     const m = this.pendingResume;
     if (!m) return false;
     this.pendingResume = null;
-    g.reset(m.s, m.v, m.u, 0);
+    g.reset(m.s, m.v, m.u, 0, true);
+    if (typeof m.rt === 'number') g.time = m.rt;
+    if (typeof m.sc === 'number') g.score = m.sc;
     g.mine = true;
     return true;
   }
@@ -440,6 +455,8 @@ export class NetClient {
     const course = this.room?.course || 'coast';
     const midS = course === 'canyon' ? 720 : course === 'forest' ? 820 : 560;
     const gates = [midS, finishS];
+    if (this.localLeg === 2 && course === 'canyon') gates.unshift(180);
+    else if (this.localLeg === 2 && course === 'forest') gates.unshift(220);
     const out = [];
     for (const gs of gates) {
       if (Math.abs(gs - localRide.s) > 180) continue;

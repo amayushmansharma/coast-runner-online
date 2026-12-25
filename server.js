@@ -153,7 +153,7 @@ function initPlayerRide(room, p, atStart = true, sOverride = null, vOverride = n
   const s = atStart ? c.start[0] : sOverride;
   const v = atStart ? c.start[1] : vOverride;
   const u = atStart ? offsets[p.slot % 4] : uOverride;
-  r.reset(s, v, u, 0);
+  r.reset(s, v, u, 0, true);
   r.mine = true;
   p.ride = r;
   p.input = { steer: 0, slide: false, tuck: false };
@@ -199,7 +199,7 @@ function handleDisconnect(client) {
   if (!p) return;
   // Ignore close events from a superseded socket after reconnect
   if (p.ws && p.ws !== client.ws) return;
-  if (room.state === 'lobby') {
+  if (room.state === 'lobby' && !(room.rematchGraceUntil && Date.now() < room.rematchGraceUntil)) {
     leaveRoom({ id: client.id, roomCode: room.code });
     return;
   }
@@ -428,7 +428,7 @@ wss.on('connection', ws => {
                 send(ws, { type: 'countdown', seconds: Math.max(1, Math.ceil(((room.countdownStartAt || Date.now()) - Date.now()) / 1000)), startAt: room.countdownStartAt, salt: room.salt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
               } else if (room.state === 'playing') {
                 const startS = COURSES[room.course]?.start[0] ?? 73.5;
-                send(ws, { type: 'race_go', salt: room.salt, course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length, resume: { leg: p.leg, s: p.ride ? +p.ride.s.toFixed(3) : startS, u: p.ride ? +p.ride.u.toFixed(3) : 0, v: p.ride ? +p.ride.v.toFixed(3) : 18 } });
+                send(ws, { type: 'race_go', salt: room.salt, course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length, resume: { leg: p.leg, s: p.ride ? +p.ride.s.toFixed(3) : startS, u: p.ride ? +p.ride.u.toFixed(3) : 0, v: p.ride ? +p.ride.v.toFixed(3) : 18, rt: +p.raceTime.toFixed(2), sc: p.score || 0 } });
               }
               broadcast(room, { type: 'room_notice', text: `${p.name} reconnected` }, p.id);
               broadcast(room, roomPayload(room), p.id);
@@ -710,6 +710,7 @@ wss.on('connection', ws => {
         if (!room || room.hostId !== client.id) break;
         clearRoomTimers(room);
         room.state = 'lobby';
+        room.rematchGraceUntil = Date.now() + RECONNECT_GRACE_MS;
         room.finishOrder = [];
         room.salt = (Math.random() * 1e5) | 0;
         for (const p of room.players.values()) {
@@ -851,6 +852,7 @@ setInterval(() => {
 
       if (!p.finishTime) p.raceTime += dt;
       r.step(dt, p.input);
+      if (r.events.length) r.events.length = 0;
 
       // Authoritative sequential checkpoint validation
       if (room.mode === 'competitive_race' && !p.finishTime) {
