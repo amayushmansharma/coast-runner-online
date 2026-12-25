@@ -230,6 +230,7 @@ function beginMatchAfterBarrier(room) {
   const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
   for (const p of room.players.values()) {
     p.crashCount = 0;
+    p.score = 0;
     initPlayerRide(room, p, true);
   }
   if (room.mode === 'competitive_race') {
@@ -237,21 +238,21 @@ function beginMatchAfterBarrier(room) {
     room.countdownStartAt = startAt;
     room.state = 'countdown';
     broadcast(room, roomPayload(room));
-    broadcast(room, { type: 'countdown', seconds: 3, startAt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+    broadcast(room, { type: 'countdown', seconds: 3, startAt, salt: room.salt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
     room.countdownTimer = setTimeout(() => {
       room.countdownTimer = null;
       if (!rooms.has(room.code)) return;
       for (const p of room.players.values()) initPlayerRide(room, p, true);
       room.state = 'playing';
       room.startedAt = Date.now();
-      broadcast(room, { type: 'race_go', course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+      broadcast(room, { type: 'race_go', salt: room.salt, course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
       broadcast(room, roomPayload(room));
     }, 3000);
   } else {
     room.state = 'playing';
     room.startedAt = Date.now();
     broadcast(room, roomPayload(room));
-    broadcast(room, { type: 'race_go', course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+    broadcast(room, { type: 'race_go', salt: room.salt, course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
   }
 }
 
@@ -270,15 +271,17 @@ function startCountdownOrPlay(room) {
   const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
   clearRoomTimers(room);
   room.tick = 0;
+  room.salt = (Math.random() * 1e5) | 0;
   room.finishOrder = [];
   room.state = 'loading';
   for (const p of room.players.values()) {
     p.crashCount = 0;
+    p.score = 0;
     p.clientReady = false;
     initPlayerRide(room, p, true);
   }
   broadcast(room, roomPayload(room));
-  broadcast(room, { type: 'prepare_race', course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+  broadcast(room, { type: 'prepare_race', salt: room.salt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
   maybeFinishLoadingBarrier(room);
   room.loadingTimer = setTimeout(() => {
     room.loadingTimer = null;
@@ -431,6 +434,7 @@ wss.on('connection', ws => {
           mode,
           course,
           state: 'lobby',
+          salt: (Math.random() * 1e5) | 0,
           tick: 0,
           startedAt: 0,
           countdownTimer: null,
@@ -579,6 +583,7 @@ wss.on('connection', ws => {
             mode: first.mode,
             course: first.course,
             state: 'lobby',
+          salt: (Math.random() * 1e5) | 0,
             tick: 0,
             startedAt: 0,
             countdownTimer: null,
@@ -659,9 +664,10 @@ wss.on('connection', ws => {
       case 'return_lobby': {
         const room = rooms.get(client.roomCode);
         if (!room || room.hostId !== client.id) break;
-        if (room.countdownTimer) { clearTimeout(room.countdownTimer); room.countdownTimer = null; }
+        clearRoomTimers(room);
         room.state = 'lobby';
-        for (const p of room.players.values()) p.ready = p.id === room.hostId;
+        for (const p of room.players.values()) { p.ready = p.id === room.hostId; p.finishTime = 0; p.finishRank = 0; p.checkpoints = 0; }
+        broadcast(room, { type: 'returned_lobby' });
         broadcast(room, roomPayload(room));
         break;
       }
@@ -689,6 +695,7 @@ wss.on('connection', ws => {
         if (seq > 0 && seq <= p.seq) break;
         const steer = Math.max(-1, Math.min(1, Number(msg.steer) || 0));
         p.input = { steer, slide: !!msg.slide, tuck: !!msg.tuck };
+        if (typeof msg.score === 'number' && msg.score >= 0 && msg.score < 1e7) p.score = Math.round(msg.score);
         if (seq > 0) p.seq = seq;
         break;
       }
@@ -911,6 +918,7 @@ setInterval(() => {
           done: p.finishTime ? +p.finishTime.toFixed(3) : 0,
           rt: +p.raceTime.toFixed(2),
           cp: p.checkpoints,
+          sc: p.score || 0,
           cc: p.crashCount,
           best: p.bestTime ? +p.bestTime.toFixed(2) : 0,
           rank: p.finishRank,

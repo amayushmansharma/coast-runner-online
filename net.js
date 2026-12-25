@@ -52,6 +52,7 @@ export class NetClient {
     this.seq = 0;
     this.active = false;
     this.waitingBarrier = false;
+    this.roomSalt = null;
     this.countdown = 0;
     this.snaps = [];
     this.pendingRespawn = null;
@@ -75,6 +76,7 @@ export class NetClient {
     this.onRoom = null;
     this.onError = null;
     this.onMatchStatus = null;
+    this.onReturnedLobby = null;
     this.onPrepare = null;
     this.onLoadingStatus = null;
     this.onStart = null;
@@ -173,6 +175,7 @@ export class NetClient {
         this.waitingBarrier = true;
         this.countdown = 0;
         this.active = false;
+        if (typeof msg.salt === 'number') this.roomSalt = msg.salt;
         this.lastSnapTick = 0;
         this.lastSnapAt = 0;
         this.snaps.length = 0;
@@ -183,18 +186,26 @@ export class NetClient {
         this.finishedInfo = null;
         this.onPrepare?.(msg);
         break;
+      case 'returned_lobby':
+        this.active = false;
+        this.waitingBarrier = false;
+        this.countdown = 0;
+        this.onReturnedLobby?.();
+        break;
       case 'loading_status':
         this.onLoadingStatus?.(msg);
         break;
       case 'countdown':
         this.waitingBarrier = false;
         this.countdown = msg.seconds;
+        if (typeof msg.salt === 'number') this.roomSalt = msg.salt;
         this.onCountdown?.(msg);
         break;
       case 'race_go':
         this.waitingBarrier = false;
         this.countdown = 0;
         this.active = true;
+        if (typeof msg.salt === 'number') this.roomSalt = msg.salt;
         this.lastSnapTick = 0;
         this.lastSnapAt = 0;
         this.snaps.length = 0;
@@ -300,7 +311,7 @@ export class NetClient {
     this.waitingBarrier = false;
   }
 
-  sendInput(inp) {
+  sendInput(inp, score = 0) {
     if (!this.active) return;
     const now = performance.now();
     const key = `${inp.steer.toFixed(2)}|${inp.slide ? 1 : 0}|${inp.tuck ? 1 : 0}`;
@@ -308,7 +319,7 @@ export class NetClient {
       this.lastInput = key;
       this.lastInputAt = now;
       this.seq++;
-      this.send({ type: 'input', seq: this.seq, steer: +inp.steer.toFixed(3), slide: !!inp.slide, tuck: !!inp.tuck });
+      this.send({ type: 'input', seq: this.seq, steer: +inp.steer.toFixed(3), slide: !!inp.slide, tuck: !!inp.tuck, score: Math.round(score || 0) });
     }
   }
 
@@ -484,6 +495,7 @@ export class NetClient {
       const r = matFromPath(localRide.path, p.s, p.u, p.lean, slip);
       out.push({
         id: p.id,
+        name: p.name,
         slot: idx,
         t: localRide.time + 60,
         r,

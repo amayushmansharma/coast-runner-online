@@ -184,6 +184,7 @@ export function initOnline(onRaceStart) {
   };
 
   net.onError = msg => setErr(msg);
+  net.onReturnedLobby = () => location.reload();
   net.onRoom = room => {
     renderRoom(room);
     if (room && room.state === 'finished') {
@@ -278,7 +279,8 @@ export function updateOnlineHud(snap) {
     nm.textContent = p.name;
     const meta = document.createElement('span');
     meta.className = 'mp-meta';
-    meta.textContent = p.conn === 0 ? 'OFFLINE' : p.done ? `${p.done.toFixed(1)}s` : (p.crash ? 'CRASH' : `CP ${p.cp || 0}/${totalCp}`);
+    const isRace = net.room?.mode === 'competitive_race';
+    meta.textContent = p.conn === 0 ? 'OFFLINE' : p.done ? `${p.done.toFixed(1)}s` : (p.crash ? 'CRASH' : isRace ? `CP ${p.cp || 0}/${totalCp}` : `${p.sc || 0} pts`);
     row.append(pos, nm, meta);
     list.append(row);
   });

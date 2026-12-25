@@ -76,6 +76,9 @@ canvas{display:block;width:100vw;height:100vh;touch-action:none}
 .mp-leave:hover{background:#c23b18;border-color:#e67b20}
 #mp_cd{position:fixed;inset:0;z-index:11;display:grid;place-items:center;font-size:clamp(64px,14vh,120px);font-weight:900;color:#f4c446;text-shadow:0 6px 32px #000c;pointer-events:none}
 #mp_cd[hidden]{display:none}
+#mp_tags{position:fixed;inset:0;z-index:6;pointer-events:none;overflow:hidden}
+.mp-tag{position:fixed;left:0;top:0;padding:3px 9px;border-radius:999px;background:#0d1620cc;border:1px solid #ffcf8566;color:#fff7e8;font:700 12px/1.25 inherit;letter-spacing:.02em;white-space:nowrap;text-shadow:0 1px 4px #000a;will-change:transform;transform:translate3d(-999px,-999px,0)}
+.clean #mp_tags,.over #mp_tags{display:none}
 </style></head>
 <body><canvas id="c"></canvas><div id="veil"></div>
 <div id="speed" class="hud"><span id="mph">0</span><small>mph</small></div><div id="points" class="hud"><span id="x"></span><span id="pts">0</span></div><div id="sl" class="hud"><span id="slm"></span></div>
@@ -111,4 +114,5 @@ canvas{display:block;width:100vw;height:100vh;touch-action:none}
 </div></section>
 <div id="mp_hud" hidden><div class="mp-head"><span id="mp_mode">RACE</span><span id="mp_code">----</span><span id="mp_ping">-- ms</span></div><div id="mp_cp" style="font-size:12px;font-weight:800;letter-spacing:.05em;color:#ffcf85;margin-bottom:6px">CHECKPOINT 0/6</div><div id="mp_list"></div><div id="mp_diag" style="font-size:11px;opacity:.72;margin-top:6px;font-variant-numeric:tabular-nums"></div><button id="mp_leave" class="mp-leave" type="button">Leave Room</button></div>
 <div id="mp_cd" hidden>3</div>
+<div id="mp_tags" hidden><span class="mp-tag"></span><span class="mp-tag"></span><span class="mp-tag"></span></div>
 <script type="module" src="main.js"></script></body></html>

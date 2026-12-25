@@ -75,7 +75,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   // road: the ride the person is on, the same one until Nico is beaten there. it is kept too, with the number its cars come from
   let road=top.r||(top.t?2:1),salt=Q.has('slow')?0:top.s??=Math.random()*1e5|0;if(top.t)downs=1;
   // his time belongs to the road: found when the road comes up, kept until he is beaten there
-  const meet=()=>{top.g=goalFor(road>1?top.t:undefined);top.l=0;top.r=road};if(!(top.r===road&&top.g))meet();const begin=()=>{const isOnline=!!(net.waitingBarrier||net.active||net.countdown>0);g.ride=mine||demos<2?road:demos;g.salt=salt;g.goal=isOnline?undefined:mine?goalOf(top.g,top.l):undefined;if(isOnline){g.mate=null;mine=true}g.reset(...START);if(isOnline){g.mine=true;g.ease()}else if(mine)g.ease()};
+  const meet=()=>{top.g=goalFor(road>1?top.t:undefined);top.l=0;top.r=road};if(!(top.r===road&&top.g))meet();const begin=()=>{const isOnline=!!(net.waitingBarrier||net.active||net.countdown>0);g.ride=isOnline?1:mine||demos<2?road:demos;g.salt=isOnline&&net.roomSalt!=null?net.roomSalt:salt;g.goal=isOnline?undefined:mine?goalOf(top.g,top.l):undefined;if(isOnline){g.mate=null;mine=true}g.reset(...START);if(isOnline){g.mine=true;g.ease()}else if(mine)g.ease()};
   let own=null;   // what the person's own keys ask for right now
   let ended=0;const panel={e:$('end'),shown:false};   // ended: seconds since the line
   // whether he was beaten and by how much, then the time, the points and one thing to tell others: the closest pass, or the top speed if no car came close
@@ -157,7 +157,10 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
       if(net.consumeNextLeg(g)){cut();fade=.55;fadeTo=0}
       if(net.waitingBarrier||net.countdown>0){g.mine=true}
       else if(!net.finishedInfo){
-        for(let i=0;i<n;i++){const a=input(h);own=a;g.mine=true;if(i===0)net.sendInput(a);g.step(h,a)}
+        const draftMates=net.remoteMateViews(g);
+        g.push=0;
+        if(!g.crash&&draftMates.length)for(const rm of draftMates){const ds=rm.s-g.s;if(ds>3&&ds<22&&Math.abs((rm.r?.u??0)-g.u)<1.25){g.push=2.6;break}}
+        for(let i=0;i<n;i++){const a=input(h);own=a;g.mine=true;if(i===0)net.sendInput(a,g.score);g.step(h,a)}
         net.reconcile(g);
         if(g.crash>0)net.notifyCrash();
       }
@@ -179,7 +182,9 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
       if(filming?.grab||filming?.stop&&!prep){if(ended>3.2)filming.stop()}else if(!mine&&ended>5)fadeTo=1}
     fade+=(fadeTo-fade)*(1-Math.exp(-dt*(fadeTo?g.crash||ended?11:5:rides?4.5:2.6)));if(fadeTo&&fade>.97){demos++;begin();cut();fadeTo=0;lastNear=-9;fresh();RIDES.push(log);if(RIDES.length>2)RIDES.shift();log=[];rise();if(rate<best&&tries<3){rate=best;tries++;slow=0}}veil.style.opacity=fade<.004?0:fade;
     const view=g.view();if(isOnline){view.mates=net.remoteMateViews(g);view.mate=view.mates.find(Boolean)||null;const gates=net.checkpointGates(g,FINISH);if(gates.length)view.loose=[...(view.loose||[]),...gates];
-      if(!g.crash&&g.v>12&&view.mates.length){const pa=net._passAt||(net._passAt=new Map());for(const rm of view.mates)if(rm&&Math.abs(rm.s-g.s)<2.2&&g.time-(pa.get(rm.id)??-9)>2.5){pa.set(rm.id,g.time);const c=g.link(),pts=150*c;g.score+=pts;g.passes+=pts;pop(`+${pts}`,c>1?`Close pass x${c}`:'Close pass',1100)}}}view.slow=calm;const ridden=performance.now()-begun;frame(view,dt,g.time);if(LINE<99){line++;const done=()=>{line--};D.queue.onSubmittedWorkDone().then(done,done)}filming?.grab?.(dt);snd.set(g,dt,calm);if(!g.crash&&!ended)map.set(g,isOnline?view.mates:null);work=performance.now()-begun;const sp=stats.split;parts=work>30&&sp?` (ride ${ridden.toFixed(0)}, body ${sp[0].toFixed(0)}, shadows ${sp[1].toFixed(0)}, picture ${sp[2].toFixed(0)}, sending ${sp[3].toFixed(0)}, sound ${(work-ridden-sp[0]-sp[1]-sp[2]-sp[3]).toFixed(0)})`:'';
+      if(!g.crash&&g.v>12&&view.mates.length){const pa=net._passAt||(net._passAt=new Map());for(const rm of view.mates)if(rm&&Math.abs(rm.s-g.s)<2.2&&g.time-(pa.get(rm.id)??-9)>2.5){pa.set(rm.id,g.time);const c=g.link(),pts=150*c;g.score+=pts;g.passes+=pts;pop(`+${pts}`,c>1?`Close pass x${c}`:'Close pass',1100)}}}view.slow=calm;
+    {const box=$('mp_tags');if(box){box.hidden=!isOnline;if(isOnline&&view.c){const tags=box.children,c=view.c,fy=1/Math.tan(c.fov*Math.PI/360),fx=fy*(innerHeight/Math.max(1,innerWidth)),ms=view.mates||[];for(let i=0;i<3;i++){const el=tags[i],rm=ms[i];if(!rm){el.style.transform='translate3d(-999px,-999px,0)';continue}const P=rm.r.P,dx=P[0]-c.c[0],dy=P[1]-c.c[1],dz=P[2]+1.9-c.c[2],z=dx*c.F[0]+dy*c.F[1]+dz*c.F[2];if(z<2||z>140){el.style.transform='translate3d(-999px,-999px,0)';continue}const sx=(dx*c.R[0]+dy*c.R[1]+dz*c.R[2])*fx/z,sy=(dx*c.U[0]+dy*c.U[1]+dz*c.U[2])*fy/z;if(Math.abs(sx)>1.05||Math.abs(sy)>1.05){el.style.transform='translate3d(-999px,-999px,0)';continue}const x=(sx*.5+.5)*innerWidth,y=(.5-sy*.5)*innerHeight,d=Math.round(rm.s-g.s);el.textContent=d>0?`${rm.name||'Rider'} +${d}m`:d<0?`${rm.name||'Rider'} ${d}m`:(rm.name||'Rider');el.style.transform=`translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-100%)`}}}}
+    const ridden=performance.now()-begun;frame(view,dt,g.time);if(LINE<99){line++;const done=()=>{line--};D.queue.onSubmittedWorkDone().then(done,done)}filming?.grab?.(dt);snd.set(g,dt,calm);if(!g.crash&&!ended)map.set(g,isOnline?view.mates:null);work=performance.now()-begun;const sp=stats.split;parts=work>30&&sp?` (ride ${ridden.toFixed(0)}, body ${sp[0].toFixed(0)}, shadows ${sp[1].toFixed(0)}, picture ${sp[2].toFixed(0)}, sending ${sp[3].toFixed(0)}, sound ${(work-ridden-sp[0]-sp[1]-sp[2]-sp[3]).toFixed(0)})`:'';
     if(++shown%3===0&&mine&&!g.crash&&!ended)$('clock').firstChild.textContent=Math.max(0,g.time).toFixed(1);
     if(shown%3===0)RUN.hud?.(g,{mine,ended,map,snd,slow:calm});
     if(shown%6===0){$('mph').textContent=Math.round(g.v*2.23694);$('pts').textContent=num(g.score);{const n=g.crash||ended?0:g.chain,x=$('x');x.textContent=n>1?`x${n}`:'';x.style.opacity=n>1?clamp((4.5-(g.time-g.chainT))/1.2,.25,1):0}
