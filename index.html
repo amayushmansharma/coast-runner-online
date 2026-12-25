@@ -100,13 +100,13 @@ canvas{display:block;width:100vw;height:100vh;touch-action:none}
   </div>
   <div id="ol_lobby" hidden>
     <div class="ol-top"><h2>ROOM LOBBY</h2><button id="ol_leave" class="ol-btn" type="button">Leave Room</button></div>
-    <div class="ol-code-box"><span>ROOM CODE</span><span id="ol_code" class="ol-code">----</span></div>
+    <div class="ol-code-box"><span>ROOM CODE</span><span id="ol_code" class="ol-code">----</span><button id="ol_copy" class="ol-btn" type="button" style="padding:6px 12px;font-size:13px">Copy</button></div>
     <div class="ol-row" style="margin-bottom:10px"><select id="ol_mode_sel"><option value="competitive_race">Competitive Race</option><option value="free_ride">Free Ride</option></select><select id="ol_course_sel"><option value="coast">Coast</option><option value="canyon">Canyon</option><option value="forest">Forest</option></select></div>
     <div id="ol_slots" class="ol-slots"></div>
     <div class="ol-row" style="justify-content:flex-end"><button id="ol_ready" class="ol-btn" type="button">Ready</button><button id="ol_start" class="ol-btn pri" type="button">Start Ride</button></div>
   </div>
   <p id="ol_err" class="ol-err" hidden></p>
 </div></section>
-<div id="mp_hud" hidden><div class="mp-head"><span id="mp_mode">RACE</span><span id="mp_code">----</span><span id="mp_ping">-- ms</span></div><div id="mp_cp" style="font-size:12px;font-weight:800;letter-spacing:.05em;color:#ffcf85;margin-bottom:6px">CHECKPOINT 0/6</div><div id="mp_list"></div><button id="mp_leave" class="mp-leave" type="button">Leave Room</button></div>
+<div id="mp_hud" hidden><div class="mp-head"><span id="mp_mode">RACE</span><span id="mp_code">----</span><span id="mp_ping">-- ms</span></div><div id="mp_cp" style="font-size:12px;font-weight:800;letter-spacing:.05em;color:#ffcf85;margin-bottom:6px">CHECKPOINT 0/6</div><div id="mp_list"></div><div id="mp_diag" style="font-size:11px;opacity:.72;margin-top:6px;font-variant-numeric:tabular-nums"></div><button id="mp_leave" class="mp-leave" type="button">Leave Room</button></div>
 <div id="mp_cd" hidden>3</div>
 <script type="module" src="main.js"></script></body></html>

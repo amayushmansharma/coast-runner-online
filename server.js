@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { WebSocketServer } from 'ws';
 import { use, Path, FINISH, clamp } from './world.js';
 import { begin, Ride, START } from './game.js';
@@ -159,14 +160,47 @@ function initPlayerRide(room, p, atStart = true, sOverride = null, vOverride = n
   }
 }
 
+const LOAD_BARRIER_MS = 45000;
+const RECONNECT_GRACE_MS = 20000;
+
+function clearRoomTimers(room) {
+  if (room.countdownTimer) { clearTimeout(room.countdownTimer); room.countdownTimer = null; }
+  if (room.loadingTimer) { clearTimeout(room.loadingTimer); room.loadingTimer = null; }
+}
+
+function handleDisconnect(client) {
+  if (!client.roomCode) return;
+  const room = rooms.get(client.roomCode);
+  client.roomCode = null;
+  if (!room) return;
+  const p = room.players.get(client.id);
+  if (!p) return;
+  if (room.state === 'lobby') {
+    leaveRoom({ id: client.id, roomCode: room.code });
+    return;
+  }
+  p.connected = false;
+  p.ws = null;
+  if (p.disconnectTimer) clearTimeout(p.disconnectTimer);
+  p.disconnectTimer = setTimeout(() => {
+    p.disconnectTimer = null;
+    if (!rooms.has(room.code)) return;
+    leaveRoom({ id: p.id, roomCode: room.code });
+  }, RECONNECT_GRACE_MS);
+  broadcast(room, roomPayload(room));
+  if (room.state === 'loading') maybeFinishLoadingBarrier(room);
+}
+
 function leaveRoom(client) {
   if (!client.roomCode) return;
   const room = rooms.get(client.roomCode);
   client.roomCode = null;
   if (!room) return;
+  const p = room.players.get(client.id);
+  if (p?.disconnectTimer) clearTimeout(p.disconnectTimer);
   room.players.delete(client.id);
   if (room.players.size === 0) {
-    if (room.countdownTimer) clearTimeout(room.countdownTimer);
+    clearRoomTimers(room);
     rooms.delete(room.code);
     return;
   }
@@ -176,25 +210,26 @@ function leaveRoom(client) {
     nextHost.ready = true;
   }
   broadcast(room, roomPayload(room));
+  if (room.state === 'loading') maybeFinishLoadingBarrier(room);
 }
 
-function startCountdownOrPlay(room) {
+function beginMatchAfterBarrier(room) {
+  if (!rooms.has(room.code) || room.state !== 'loading') return;
+  clearRoomTimers(room);
   const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
-  room.tick = 0;
-  room.finishOrder = [];
   for (const p of room.players.values()) {
     p.crashCount = 0;
-    p.clientReady = false;
     initPlayerRide(room, p, true);
   }
-
   if (room.mode === 'competitive_race') {
+    const startAt = Date.now() + 3000;
     room.state = 'countdown';
     broadcast(room, roomPayload(room));
-    broadcast(room, { type: 'countdown', seconds: 3, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+    broadcast(room, { type: 'countdown', seconds: 3, startAt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
     room.countdownTimer = setTimeout(() => {
       room.countdownTimer = null;
       if (!rooms.has(room.code)) return;
+      for (const p of room.players.values()) initPlayerRide(room, p, true);
       room.state = 'playing';
       room.startedAt = Date.now();
       broadcast(room, { type: 'race_go', course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
@@ -206,6 +241,37 @@ function startCountdownOrPlay(room) {
     broadcast(room, roomPayload(room));
     broadcast(room, { type: 'race_go', course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
   }
+}
+
+function maybeFinishLoadingBarrier(room) {
+  if (room.state !== 'loading') return;
+  const connected = [...room.players.values()].filter(p => p.connected);
+  if (!connected.length) return;
+  const readyCount = connected.filter(p => p.clientReady).length;
+  broadcast(room, { type: 'loading_status', ready: readyCount, total: connected.length });
+  if (readyCount >= connected.length) {
+    beginMatchAfterBarrier(room);
+  }
+}
+
+function startCountdownOrPlay(room) {
+  const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
+  clearRoomTimers(room);
+  room.tick = 0;
+  room.finishOrder = [];
+  room.state = 'loading';
+  for (const p of room.players.values()) {
+    p.crashCount = 0;
+    p.clientReady = false;
+    initPlayerRide(room, p, true);
+  }
+  broadcast(room, roomPayload(room));
+  broadcast(room, { type: 'prepare_race', course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+  maybeFinishLoadingBarrier(room);
+  room.loadingTimer = setTimeout(() => {
+    room.loadingTimer = null;
+    beginMatchAfterBarrier(room);
+  }, LOAD_BARRIER_MS);
 }
 
 const HOST = process.env.WS_HOST || '0.0.0.0';
@@ -225,6 +291,7 @@ const MIME = {
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav'
 };
+const GZIP_EXT = new Set(['.html', '.js', '.css', '.json', '.svg']);
 const httpServer = http.createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
   let rel = decodeURIComponent(urlPath === '/' ? '/index.html' : urlPath);
@@ -232,14 +299,38 @@ const httpServer = http.createServer((req, res) => {
   if (!filePath.startsWith(ROOT + path.sep) && filePath !== ROOT) {
     res.writeHead(403); res.end('Forbidden'); return;
   }
-  fs.readFile(filePath, (err, data) => {
-    if (err) { res.writeHead(404); res.end('Not found'); return; }
-    const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
-      'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': 'no-store'
+  fs.stat(filePath, (stErr, st) => {
+    if (stErr || !st.isFile()) { res.writeHead(404); res.end('Not found'); return; }
+    const etag = `W/"${st.size}-${Math.floor(st.mtimeMs)}"`;
+    const isAsset = rel.startsWith('/assets/');
+    const cacheControl = isAsset ? 'public, max-age=86400' : 'no-cache';
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { ETag: etag, 'Cache-Control': cacheControl });
+      res.end();
+      return;
+    }
+    fs.readFile(filePath, (err, data) => {
+      if (err) { res.writeHead(404); res.end('Not found'); return; }
+      const ext = path.extname(filePath).toLowerCase();
+      const headers = {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        'Cache-Control': cacheControl,
+        ETag: etag
+      };
+      const ae = String(req.headers['accept-encoding'] || '');
+      if (GZIP_EXT.has(ext) && ae.includes('gzip') && data.length > 512) {
+        zlib.gzip(data, (zErr, gz) => {
+          if (zErr) { res.writeHead(200, headers); res.end(data); return; }
+          headers['Content-Encoding'] = 'gzip';
+          headers.Vary = 'Accept-Encoding';
+          res.writeHead(200, headers);
+          res.end(gz);
+        });
+      } else {
+        res.writeHead(200, headers);
+        res.end(data);
+      }
     });
-    res.end(data);
   });
 });
 const wss = new WebSocketServer({ server: httpServer });
@@ -278,6 +369,32 @@ wss.on('connection', ws => {
         send(ws, { type: 'pong', t: msg.t, st: Date.now() });
         break;
 
+      case 'hello': {
+        const sid = String(msg.sessionId || '').slice(0, 48);
+        if (!sid) break;
+        client.sessionId = sid;
+        for (const room of rooms.values()) {
+          for (const p of room.players.values()) {
+            if (p.sessionId === sid) {
+              if (p.disconnectTimer) { clearTimeout(p.disconnectTimer); p.disconnectTimer = null; }
+              p.ws = ws;
+              p.connected = true;
+              client.id = p.id;
+              client.roomCode = room.code;
+              send(ws, { type: 'welcome', playerId: p.id, serverTime: Date.now(), reconnected: true });
+              send(ws, roomPayload(room));
+              if (room.state === 'playing') {
+                const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
+                send(ws, { type: 'race_go', course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+              }
+              broadcast(room, roomPayload(room), p.id);
+              return;
+            }
+          }
+        }
+        break;
+      }
+
       case 'create_room': {
         leaveRoom(client);
         const code = makeCode();
@@ -292,11 +409,13 @@ wss.on('connection', ws => {
           tick: 0,
           startedAt: 0,
           countdownTimer: null,
+          loadingTimer: null,
           finishOrder: [],
           players: new Map()
         };
         const player = {
           id: client.id,
+          sessionId: String(msg.sessionId || client.sessionId || '').slice(0, 48),
           ws,
           slot: 0,
           name: cleanName(msg.name, `Rider-${client.id}`),
@@ -341,6 +460,7 @@ wss.on('connection', ws => {
         leaveRoom(client);
         const player = {
           id: client.id,
+          sessionId: String(msg.sessionId || client.sessionId || '').slice(0, 48),
           ws,
           slot: assignSlot(room),
           name: cleanName(msg.name, `Rider-${client.id}`),
@@ -461,7 +581,9 @@ wss.on('connection', ws => {
         const p = room?.players.get(client.id);
         if (p && !p.clientReady) {
           p.clientReady = true;
-          if (room.state === 'playing' && p.ride) {
+          if (room.state === 'loading') {
+            maybeFinishLoadingBarrier(room);
+          } else if (room.state === 'playing' && p.ride) {
             p.crashCount = 0;
             initPlayerRide(room, p, true);
           }
@@ -510,8 +632,8 @@ wss.on('connection', ws => {
     }
   });
 
-  ws.on('close', () => leaveRoom(client));
-  ws.on('error', () => leaveRoom(client));
+  ws.on('close', () => handleDisconnect(client));
+  ws.on('error', () => handleDisconnect(client));
 });
 
 // Authoritative 60 Hz simulation step
@@ -657,6 +779,8 @@ setInterval(() => {
       type: 'snapshot',
       t: now,
       tick: room.tick,
+      simHz: SIM_HZ,
+      snapHz: SNAP_HZ,
       state: room.state,
       totalLegs: cfg.legs,
       totalCp: cfg.checkpoints.length,
@@ -705,7 +829,7 @@ setInterval(() => {
   }
   for (const room of rooms.values()) {
     for (const p of room.players.values()) {
-      if (now - p.ws._lastPong > STALE_MS) {
+      if (p.ws && now - p.ws._lastPong > STALE_MS) {
         p.ws.terminate();
       }
     }

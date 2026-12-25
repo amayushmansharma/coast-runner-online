@@ -14,9 +14,9 @@ function matFromPath(path, s, u, lean = 0, slip = 0) {
   F[0] /= fl; F[1] /= fl; F[2] /= fl;
   const R0 = [ch, -sh, 0];
   const U0 = [
-    F[1] * R0[2] - F[2] * R0[1],
-    F[2] * R0[0] - F[0] * R0[2],
-    F[0] * R0[1] - F[1] * R0[0]
+    R0[1] * F[2] - R0[2] * F[1],
+    R0[2] * F[0] - R0[0] * F[2],
+    R0[0] * F[1] - R0[1] * F[0]
   ];
   const cl = Math.cos(lean), sl = Math.sin(lean);
   const R = [0, 1, 2].map(i => R0[i] * cl - U0[i] * sl);
@@ -35,10 +35,23 @@ export class NetClient {
     this.ws = null;
     this.connected = false;
     this.playerId = null;
+    this.sessionId = (() => {
+      try {
+        let s = sessionStorage.getItem('cr_sid');
+        if (!s) {
+          s = (crypto.randomUUID?.() || (Math.random().toString(36).slice(2) + Date.now().toString(36)));
+          sessionStorage.setItem('cr_sid', s);
+        }
+        return s;
+      } catch {
+        return Math.random().toString(36).slice(2) + Date.now().toString(36);
+      }
+    })();
     this.room = null;
     this.rtt = 0;
     this.seq = 0;
     this.active = false;
+    this.waitingBarrier = false;
     this.countdown = 0;
     this.snaps = [];
     this.pendingRespawn = null;
@@ -46,8 +59,19 @@ export class NetClient {
     this.localLeg = 1;
     this.crashSent = false;
     this.finishedInfo = null;
+    this.manualLeave = false;
+    this.reconnectAttempts = 0;
+    this.reconnectState = 'idle';
+    this.reconnectTimer = null;
+    this.simHz = 60;
+    this.snapHz = 20;
+    this.driftS = 0;
+    this.driftU = 0;
+    this.activeSlots = 0;
     this.onRoom = null;
     this.onError = null;
+    this.onPrepare = null;
+    this.onLoadingStatus = null;
     this.onStart = null;
     this.onCountdown = null;
     this.onHud = null;
@@ -71,6 +95,11 @@ export class NetClient {
       ws.onopen = () => {
         clearTimeout(to);
         this.connected = true;
+        this.manualLeave = false;
+        this.reconnectAttempts = 0;
+        this.reconnectState = 'connected';
+        this.send({ type: 'hello', sessionId: this.sessionId });
+        if (this.pingTimer) clearInterval(this.pingTimer);
         this.pingTimer = setInterval(() => {
           if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'ping', t: performance.now() }));
         }, 2000);
@@ -79,13 +108,15 @@ export class NetClient {
       ws.onerror = () => {
         clearTimeout(to);
         this.connected = false;
-        reject(new Error('WebSocket connection failed (is node server.js running?)'));
+        reject(new Error('Multiplayer server unreachable'));
       };
       ws.onclose = () => {
         this.connected = false;
         if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
-        if (this.room) {
-          this.onError?.('Disconnected from multiplayer server.');
+        if (this.room && !this.manualLeave) {
+          this.scheduleReconnect();
+        } else {
+          this.reconnectState = 'disconnected';
         }
       };
       ws.onmessage = ev => {
@@ -123,11 +154,28 @@ export class NetClient {
         this.snaps.length = 0;
         this.onRoom?.(null);
         break;
+      case 'prepare_race':
+        this.waitingBarrier = true;
+        this.countdown = 0;
+        this.active = false;
+        this.snaps.length = 0;
+        this.pendingRespawn = null;
+        this.pendingLeg = null;
+        this.localLeg = 1;
+        this.crashSent = false;
+        this.finishedInfo = null;
+        this.onPrepare?.(msg);
+        break;
+      case 'loading_status':
+        this.onLoadingStatus?.(msg);
+        break;
       case 'countdown':
+        this.waitingBarrier = false;
         this.countdown = msg.seconds;
         this.onCountdown?.(msg);
         break;
       case 'race_go':
+        this.waitingBarrier = false;
         this.countdown = 0;
         this.active = true;
         this.snaps.length = 0;
@@ -141,6 +189,8 @@ export class NetClient {
       case 'snapshot':
         this.snaps.push({ localAt: performance.now(), data: msg });
         if (this.snaps.length > 16) this.snaps.shift();
+        if (msg.simHz) this.simHz = msg.simHz;
+        if (msg.snapHz) this.snapHz = msg.snapHz;
         if (this.room) {
           this.room.state = msg.state;
         }
@@ -173,26 +223,47 @@ export class NetClient {
     }
   }
 
+  scheduleReconnect() {
+    if (this.reconnectTimer || this.manualLeave || this.reconnectAttempts >= 5) {
+      this.reconnectState = 'failed';
+      this.onError?.('Connection lost. Please rejoin.');
+      return;
+    }
+    const delay = Math.min(8000, 500 * Math.pow(2, this.reconnectAttempts));
+    this.reconnectAttempts++;
+    this.reconnectState = `reconnecting (${this.reconnectAttempts}/5)`;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect().catch(() => this.scheduleReconnect());
+    }, delay);
+  }
+
   async createRoom({ name, mode, course }) {
     await this.connect();
-    this.send({ type: 'create_room', name, mode, course });
+    this.send({ type: 'create_room', name, mode, course, sessionId: this.sessionId });
   }
 
   async joinRoom({ code, name }) {
     await this.connect();
-    this.send({ type: 'join_room', code, name });
+    this.send({ type: 'join_room', code, name, sessionId: this.sessionId });
   }
 
   async quickMatch({ name }) {
     await this.connect();
-    this.send({ type: 'quick_match', name });
+    this.send({ type: 'quick_match', name, sessionId: this.sessionId });
   }
 
   setReady(ready) { this.send({ type: 'set_ready', ready }); }
   setMode(mode, course) { this.send({ type: 'set_mode', mode, course }); }
   startGame() { this.send({ type: 'start_game' }); }
   returnLobby() { this.send({ type: 'return_lobby' }); }
-  leaveRoom() { this.send({ type: 'leave_room' }); this.active = false; }
+  leaveRoom() {
+    this.manualLeave = true;
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+    this.send({ type: 'leave_room' });
+    this.active = false;
+    this.waitingBarrier = false;
+  }
 
   sendInput(inp) {
     if (!this.active) return;
@@ -213,7 +284,7 @@ export class NetClient {
   }
 
   notifyReady() {
-    if (this.active || this.countdown > 0) this.send({ type: 'client_ready' });
+    if (this.waitingBarrier || this.active || this.countdown > 0) this.send({ type: 'client_ready' });
   }
 
   consumeRespawn(g) {
@@ -244,13 +315,15 @@ export class NetClient {
     const ds = me.s - g.s;
     const du = me.u - g.u;
     const dv = me.v - g.v;
-    // Smooth reconciliation for small drift, hard snap if far out of sync
-    if (Math.abs(ds) > 5 || Math.abs(du) > 1.8) {
+    this.driftS = +ds.toFixed(2);
+    this.driftU = +du.toFixed(2);
+    // Smooth reconciliation for latency/jitter; hard snap only on large divergence
+    if (Math.abs(ds) > 12 || Math.abs(du) > 3.2) {
       g.s = me.s; g.u = me.u; g.v = me.v; g.vu = me.vu;
     } else {
-      if (Math.abs(ds) > 0.35) g.s += ds * 0.14;
-      if (Math.abs(du) > 0.12) g.u += du * 0.18;
-      if (Math.abs(dv) > 0.5) g.v += dv * 0.12;
+      if (Math.abs(ds) > 0.6) g.s += ds * 0.08;
+      if (Math.abs(du) > 0.18) g.u += du * 0.12;
+      if (Math.abs(dv) > 0.8) g.v += dv * 0.08;
     }
   }
 
@@ -318,10 +391,10 @@ export class NetClient {
     return out;
   }
 
-  // Builds up to 3 independent view.mate objects for all remote players on the same leg within 180m
+  // Builds dense list of up to 3 independent view.mate objects for visible remote players on same leg within 240m
   remoteMateViews(localRide) {
     const remotes = this.remotePlayers();
-    if (!remotes.length) return [];
+    if (!remotes.length) { this.activeSlots = 0; return []; }
     const slotMap = (this._slotMap ||= new Map());
     const activeIds = new Set(remotes.map(p => p.id));
     for (const k of slotMap.keys()) if (!activeIds.has(k)) slotMap.delete(k);
@@ -331,16 +404,19 @@ export class NetClient {
         for (let i = 0; i < 3; i++) if (!used.has(i)) { slotMap.set(p.id, i); break; }
       }
     }
-    const slots = [null, null, null];
-    for (const p of remotes) {
-      if (p.leg !== this.localLeg) continue;
-      if (Math.abs(p.s - localRide.s) > 180) continue;
+    const visible = remotes
+      .filter(p => p.leg === this.localLeg && Math.abs(p.s - localRide.s) <= 240)
+      .sort((a, b) => Math.abs(a.s - localRide.s) - Math.abs(b.s - localRide.s))
+      .slice(0, 3);
+    const out = [];
+    for (const p of visible) {
       const idx = slotMap.get(p.id);
       if (idx === undefined) continue;
       const slip = Math.atan2(p.vu, Math.max(p.v, 1));
       const r = matFromPath(localRide.path, p.s, p.u, p.lean, slip);
-      slots[idx] = {
+      out.push({
         id: p.id,
+        slot: idx,
         t: localRide.time + 60,
         r,
         cur: p.cur.length ? p.cur : [{ clip: 0, t: 0.5, w: 1 }],
@@ -351,9 +427,26 @@ export class NetClient {
         grit: 0,
         depth: p.slideW,
         side: p.slideW > 0.1 ? 1 : -1
-      };
+      });
     }
-    return slots;
+    this.activeSlots = out.length;
+    return out;
+  }
+
+  diagnostics() {
+    const snap = this.snaps.at(-1)?.data;
+    return {
+      simHz: this.simHz,
+      snapHz: this.snapHz,
+      pingMs: this.rtt,
+      seq: this.seq,
+      players: snap ? snap.players.length : (this.room?.players.length || 0),
+      remotes: this.remotePlayers().length,
+      activeSlots: this.activeSlots,
+      driftS: this.driftS,
+      driftU: this.driftU,
+      reconnect: this.reconnectState
+    };
   }
 
   primaryMateView(localRide) {

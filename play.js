@@ -75,7 +75,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   // road: the ride the person is on, the same one until Nico is beaten there. it is kept too, with the number its cars come from
   let road=top.r||(top.t?2:1),salt=Q.has('slow')?0:top.s??=Math.random()*1e5|0;if(top.t)downs=1;
   // his time belongs to the road: found when the road comes up, kept until he is beaten there
-  const meet=()=>{top.g=goalFor(road>1?top.t:undefined);top.l=0;top.r=road};if(!(top.r===road&&top.g))meet();const begin=()=>{const isOnline=!!(net.active||net.countdown>0);g.ride=mine||demos<2?road:demos;g.salt=salt;g.goal=isOnline?undefined:mine?goalOf(top.g,top.l):undefined;if(isOnline){g.mate=null;mine=true}g.reset(...START);if(isOnline){g.mine=true;g.ease()}else if(mine)g.ease()};
+  const meet=()=>{top.g=goalFor(road>1?top.t:undefined);top.l=0;top.r=road};if(!(top.r===road&&top.g))meet();const begin=()=>{const isOnline=!!(net.waitingBarrier||net.active||net.countdown>0);g.ride=mine||demos<2?road:demos;g.salt=salt;g.goal=isOnline?undefined:mine?goalOf(top.g,top.l):undefined;if(isOnline){g.mate=null;mine=true}g.reset(...START);if(isOnline){g.mine=true;g.ease()}else if(mine)g.ease()};
   let own=null;   // what the person's own keys ask for right now
   let ended=0;const panel={e:$('end'),shown:false};   // ended: seconds since the line
   // whether he was beaten and by how much, then the time, the points and one thing to tell others: the closest pass, or the top speed if no car came close
@@ -122,7 +122,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   let load=[],risen=false;const rise=()=>{const l=load;load=[];if(force||filming||risen||rate!==30||period>=.0105||way!=='sharp'||l.length<700)return;l.sort((a,b)=>a-b);if(l[0]>0&&l[Math.floor(l.length*.95)]<20){risen=true;rate=best=40;slow=0;tries=9}}
   const pace=now=>{const d=(now-last)/1000;last=now;if(d>0&&d<.1){times[tI]=d;tI=(tI+1)%40;if(tN<40)tN++;if(tN>12&&(tI%15===0||!best)){tSort.set(times.subarray(0,tN));tSort.subarray(0,tN).sort();period=tSort[tN>>2];if(!force&&(tN>20&&!best||period<.0105&&rate===30&&fits()>30))best=rate=fits()}}return d};
   // the first second and a half is drawn behind the loading text, at the real pace, so that the graphics card is up to speed. then the ride opens out of white
-  let live=Q.has('slow'),born=0,demos=1;const open=()=>{LOAD.push(['done',performance.now()/1e3]);live=true;begin();g.events.length=0;cut();fresh();lastNear=-9;slow=0;seen.length=0;fade=1;fadeTo=0;say('');if(!mine)$('tip').classList.remove('off');if(start.picked)snd.wake();if(net.active||net.countdown>0)net.notifyReady()};g.reset(...START);cut();if(live||net.active||net.countdown>0)open();
+  let live=Q.has('slow'),born=0,demos=1;const open=()=>{LOAD.push(['done',performance.now()/1e3]);live=true;begin();g.events.length=0;cut();fresh();lastNear=-9;slow=0;seen.length=0;fade=1;fadeTo=0;say('');if(!mine)$('tip').classList.remove('off');if(start.picked)snd.wake();if(net.waitingBarrier||net.active||net.countdown>0)net.notifyReady()};g.reset(...START);cut();if(live||net.waitingBarrier||net.active||net.countdown>0)open();
   // at most three pictures are under way at once, which only acts when the graphics card is really jammed. two cost a frame a second on the M1 Pro and cured no long picture. RIDE.line=0 takes the limit away
   let line=0;let LINE=+(Q.get('line')??0)||99;
   net.onCheckpoint = m => { pop(`CHECKPOINT ${m.cp}/${m.total}`, `${m.time.toFixed(1)} s`, 1400, 1); };
@@ -140,15 +140,15 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
     document.body.classList.add('over');
   };
   const loop=now=>{requestAnimationFrame(loop);pace(now);if(now-lastDraw<(1/rate-period*.6)*1000||line>=LINE)return;   // by the clock, not by counting refreshes: the browser leaves some out while the graphics card is busy
-    const real=(now-lastDraw)/1000;lastDraw=now;show(now);if(!live&&((born+=Math.min(real,.5))>1.5||net.active||net.countdown>0))open();if(real>.25&&!Q.has('slow')||paused||testing||prep||document.hidden){return}
+    const real=(now-lastDraw)/1000;lastDraw=now;show(now);if(!live&&((born+=Math.min(real,.5))>1.5||net.waitingBarrier||net.active||net.countdown>0))open();if(real>.25&&!Q.has('slow')||paused||testing||prep||document.hidden){return}
     const dt=filming&&now-rolled<1200?1/rate:Math.min(1,Math.max(1,Math.round(real/period))*period);ema+=(real-ema)*.05;if(live){log.push([g.s,real*1e3,work,parts,stats.gpu,stats.parts,now-told[1]<250?told[0]:'']);load.push(stats.gpu)}const begun=performance.now();seen.push(real);if(seen.length>120)seen.shift();
     if(!force&&best){const l=rates();if(rate>30){slow=real>1/rate+period*.6?slow+1:Math.max(0,slow-.12);if(slow>14){rate=l[Math.min(l.length-1,l.indexOf(rate)+1)]||30;slow=0}}}
-    const isOnline=!!(net.active||net.countdown>0);
+    const isOnline=!!(net.waitingBarrier||net.active||net.countdown>0);
     const calm=ended?(1-(RUN.CALM??.76)*sst(0,.9,ended))*clamp((RUN.STOP-g.s)/14,0,1):1,n=Math.max(1,Math.ceil(dt*120-.01)),h=dt/n*calm;if(ended)ended+=dt;
     if(isOnline){
       if(net.consumeRespawn(g)){cut();fresh();fadeTo=0;fade=0}
       if(net.consumeNextLeg(g)){cut();fade=.55;fadeTo=0}
-      if(net.countdown>0){g.mine=true}
+      if(net.waitingBarrier||net.countdown>0){g.mine=true}
       else if(!net.finishedInfo){
         for(let i=0;i<n;i++){const a=input(h);own=a;g.mine=true;if(i===0)net.sendInput(a);g.step(h,a)}
         net.reconcile(g);

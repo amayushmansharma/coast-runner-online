@@ -141,6 +141,15 @@ export function initOnline(onRaceStart) {
     net.leaveRoom();
   };
 
+  $('ol_copy')?.addEventListener('click', () => {
+    const code = ($('ol_code')?.textContent || '').trim();
+    if (!code || code === '----') return;
+    navigator.clipboard?.writeText(code).catch(() => {});
+    const btn = $('ol_copy');
+    btn.textContent = 'Copied';
+    setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+  });
+
   $('mp_leave').onclick = () => {
     net.leaveRoom();
     location.reload();
@@ -154,18 +163,36 @@ export function initOnline(onRaceStart) {
     }
   };
 
+  net.onPrepare = msg => {
+    panel.hidden = true;
+    const cd = $('mp_cd');
+    cd.textContent = 'LOADING...';
+    cd.hidden = false;
+    startCallback?.(msg.course);
+  };
+
+  net.onLoadingStatus = msg => {
+    if (!net.waitingBarrier) return;
+    const cd = $('mp_cd');
+    cd.textContent = `READY ${msg.ready}/${msg.total}`;
+    cd.hidden = false;
+  };
+
   net.onCountdown = msg => {
     panel.hidden = true;
     const cd = $('mp_cd');
     cd.hidden = false;
-    let n = msg.seconds || 3;
-    cd.textContent = String(n);
+    const endAt = msg.startAt || (Date.now() + (msg.seconds || 3) * 1000);
+    const tickCd = () => {
+      const rem = Math.max(1, Math.ceil((endAt - Date.now()) / 1000));
+      cd.textContent = String(rem);
+    };
+    tickCd();
     if (countdownTimer) clearInterval(countdownTimer);
     countdownTimer = setInterval(() => {
-      n--;
-      if (n > 0) cd.textContent = String(n);
-      else { clearInterval(countdownTimer); countdownTimer = null; }
-    }, 1000);
+      if (Date.now() >= endAt) { clearInterval(countdownTimer); countdownTimer = null; return; }
+      tickCd();
+    }, 100);
     startCallback?.(msg.course);
   };
 
@@ -223,4 +250,9 @@ export function updateOnlineHud(snap) {
     row.append(pos, nm, meta);
     list.append(row);
   });
+  const diagEl = $('mp_diag');
+  if (diagEl) {
+    const d = net.diagnostics();
+    diagEl.textContent = `${d.simHz}/${d.snapHz}Hz · slots ${d.activeSlots}/${d.remotes} · drift ${d.driftS}m`;
+  }
 }
