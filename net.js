@@ -84,6 +84,7 @@ export class NetClient {
     this.onHud = null;
     this.onCheckpoint = null;
     this.onFinished = null;
+    this.onOtherFinished = null;
     this.pingTimer = null;
     this.lastInputAt = 0;
     this.lastInput = '';
@@ -253,6 +254,8 @@ export class NetClient {
         if (msg.playerId === this.playerId) {
           this.finishedInfo = msg;
           this.onFinished?.(msg);
+        } else {
+          this.onOtherFinished?.(msg);
         }
         break;
       case 'player_respawned':

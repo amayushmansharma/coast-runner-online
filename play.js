@@ -126,12 +126,18 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   // at most three pictures are under way at once, which only acts when the graphics card is really jammed. two cost a frame a second on the M1 Pro and cured no long picture. RIDE.line=0 takes the limit away
   let line=0;let LINE=+(Q.get('line')??0)||99;
   net.onCheckpoint = m => { pop(`CHECKPOINT ${m.cp}/${m.total}`, `${m.time.toFixed(1)} s`, 1400, 1); };
+  net.onOtherFinished = m => { pop(`${m.name} finished #${m.rank}`, `${m.time.toFixed(1)} s`, 1800, 1); };
+  const refreshFinishBoard = () => {
+    const snap = net.snaps.at(-1)?.data;
+    if (!snap?.players?.length) return;
+    const rows = [...snap.players].sort((a, b) => (a.rank || 99) - (b.rank || 99) || (b.cp || 0) - (a.cp || 0));
+    $('e_by').textContent = rows.map(p => p.done > 0 ? `#${p.rank} ${p.name} ${p.done.toFixed(1)}s` : `${p.name} (CP ${p.cp || 0})`).join(' · ');
+  };
   net.onFinished = m => {
     ended = 1e-6;
     $('e_who').textContent = `Finished #${m.rank}`;
-    const snap = net.snaps.at(-1)?.data;
-    const board = snap?.players?.filter(p => p.done > 0).sort((a, b) => a.rank - b.rank).map(p => `#${p.rank} ${p.name} ${p.done.toFixed(1)}s`).join(' · ');
-    $('e_by').textContent = board || `${m.time.toFixed(2)} s · ${m.crashCount} crash${m.crashCount === 1 ? '' : 'es'}`;
+    refreshFinishBoard();
+    if (!$('e_by').textContent) $('e_by').textContent = `${m.time.toFixed(2)} s · ${m.crashCount} crash${m.crashCount === 1 ? '' : 'es'}`;
     const put = (k, v, w) => { $(k).textContent = v; $(k + '_').textContent = w; };
     put('e_t', `${m.time.toFixed(2)} s`, m.bestTime ? `best ${m.bestTime.toFixed(2)} s` : 'race time');
     put('e_a', `${m.checkpoints}/${m.totalCheckpoints}`, 'checkpoints');
@@ -153,6 +159,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
     const isOnline=!!(net.waitingBarrier||net.active||net.countdown>0);
     const calm=ended?(1-(RUN.CALM??.76)*sst(0,.9,ended))*clamp((RUN.STOP-g.s)/14,0,1):1,n=Math.max(1,Math.ceil(dt*120-.01)),h=dt/n*calm;if(ended)ended+=dt;
     if(isOnline){
+      if(net.finishedInfo)refreshFinishBoard();
       if(net.consumeRespawn(g)){cut();fresh();fadeTo=0;fade=0}
       if(net.consumeNextLeg(g)){cut();fade=.55;fadeTo=0}
       if(net.waitingBarrier||net.countdown>0){g.mine=true}
