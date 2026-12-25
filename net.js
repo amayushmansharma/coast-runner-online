@@ -101,7 +101,9 @@ export class NetClient {
     }
     return new Promise((resolve, reject) => {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = new URLSearchParams(location.search).get('ws') || (location.host ? `${proto}//${location.host}` : 'ws://127.0.0.1:8765');
+      const WS_PROD = 'wss://coast-runner.onrender.com';
+      const isLocal = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+      const url = new URLSearchParams(location.search).get('ws') || (isLocal ? `${proto}//${location.host}` : WS_PROD);
       const ws = new WebSocket(url);
       this.ws = ws;
       const to = setTimeout(() => reject(new Error('Multiplayer server unreachable')), 6000);
