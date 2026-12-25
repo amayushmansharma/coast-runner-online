@@ -509,6 +509,7 @@ wss.on('connection', ws => {
         leaveRoom(client);
         const player = {
           id: client.id,
+          sessionId: String(msg.sessionId || client.sessionId || '').slice(0, 48),
           ws,
           slot: assignSlot(target),
           name: cleanName(msg.name, `Rider-${client.id}`),
@@ -595,9 +596,11 @@ wss.on('connection', ws => {
         const room = rooms.get(client.roomCode);
         const p = room?.players.get(client.id);
         if (!p || room.state !== 'playing') break;
+        const seq = Number(msg.seq) || 0;
+        if (seq > 0 && seq <= p.seq) break;
         const steer = Math.max(-1, Math.min(1, Number(msg.steer) || 0));
         p.input = { steer, slide: !!msg.slide, tuck: !!msg.tuck };
-        p.seq = Number(msg.seq) || p.seq;
+        if (seq > 0) p.seq = seq;
         break;
       }
 
@@ -804,6 +807,7 @@ setInterval(() => {
           tuck: +r.tuck.toFixed(3),
           steer: +p.input.steer.toFixed(3),
           slide: p.input.slide ? 1 : 0,
+          conn: p.connected ? 1 : 0,
           crash: r.crash > 0 ? 1 : 0,
           safe: now < p.safeUntil ? 1 : 0,
           done: p.finishTime ? +p.finishTime.toFixed(3) : 0,

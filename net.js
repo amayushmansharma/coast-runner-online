@@ -65,6 +65,10 @@ export class NetClient {
     this.reconnectTimer = null;
     this.simHz = 60;
     this.snapHz = 20;
+    this.lastSnapTick = 0;
+    this.lastSnapAt = 0;
+    this.jitterMs = 0;
+    this.interpMs = INTERP_MS;
     this.driftS = 0;
     this.driftU = 0;
     this.activeSlots = 0;
@@ -158,6 +162,8 @@ export class NetClient {
         this.waitingBarrier = true;
         this.countdown = 0;
         this.active = false;
+        this.lastSnapTick = 0;
+        this.lastSnapAt = 0;
         this.snaps.length = 0;
         this.pendingRespawn = null;
         this.pendingLeg = null;
@@ -178,6 +184,8 @@ export class NetClient {
         this.waitingBarrier = false;
         this.countdown = 0;
         this.active = true;
+        this.lastSnapTick = 0;
+        this.lastSnapAt = 0;
         this.snaps.length = 0;
         this.pendingRespawn = null;
         this.pendingLeg = null;
@@ -186,8 +194,19 @@ export class NetClient {
         this.finishedInfo = null;
         this.onStart?.(msg);
         break;
-      case 'snapshot':
-        this.snaps.push({ localAt: performance.now(), data: msg });
+      case 'snapshot': {
+        if (typeof msg.tick === 'number' && msg.tick <= this.lastSnapTick) break;
+        if (typeof msg.tick === 'number') this.lastSnapTick = msg.tick;
+        const now = performance.now();
+        if (this.lastSnapAt > 0) {
+          const dt = now - this.lastSnapAt;
+          const expected = 1000 / (msg.snapHz || 20);
+          const j = Math.abs(dt - expected);
+          this.jitterMs = this.jitterMs * 0.85 + j * 0.15;
+          this.interpMs = clamp(Math.round(90 + this.jitterMs * 1.5), 85, 180);
+        }
+        this.lastSnapAt = now;
+        this.snaps.push({ localAt: now, data: msg });
         if (this.snaps.length > 12) this.snaps.shift();
         if (msg.simHz) this.simHz = msg.simHz;
         if (msg.snapHz) this.snapHz = msg.snapHz;
@@ -196,6 +215,7 @@ export class NetClient {
         }
         this.onHud?.(msg);
         break;
+      }
       case 'checkpoint_passed':
         if (msg.playerId === this.playerId) {
           this.onCheckpoint?.(msg);
@@ -358,7 +378,7 @@ export class NetClient {
     const out = (this._remotes ||= []);
     out.length = 0;
     if (this.snaps.length === 0) return out;
-    const target = performance.now() - INTERP_MS;
+    const target = performance.now() - (this.interpMs || INTERP_MS);
     let a = this.snaps[0], b = this.snaps[this.snaps.length - 1];
     for (let i = 0; i < this.snaps.length - 1; i++) {
       if (this.snaps[i].localAt <= target && this.snaps[i + 1].localAt >= target) {
