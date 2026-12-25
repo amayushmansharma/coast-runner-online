@@ -181,6 +181,7 @@ function startCountdownOrPlay(room) {
   room.finishOrder = [];
   for (const p of room.players.values()) {
     p.crashCount = 0;
+    p.clientReady = false;
     initPlayerRide(room, p, true);
   }
 
@@ -323,6 +324,7 @@ wss.on('connection', ws => {
         room.players.set(client.id, player);
         client.roomCode = code;
         if (room.state === 'playing') {
+          player.clientReady = false;
           initPlayerRide(room, player, true);
           const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
           send(ws, roomPayload(room));
@@ -415,6 +417,13 @@ wss.on('connection', ws => {
         break;
       }
 
+      case 'client_ready': {
+        const room = rooms.get(client.roomCode);
+        const p = room?.players.get(client.id);
+        if (p) p.clientReady = true;
+        break;
+      }
+
       case 'input': {
         const room = rooms.get(client.roomCode);
         const p = room?.players.get(client.id);
@@ -474,6 +483,7 @@ setInterval(() => {
     for (const p of room.players.values()) {
       const r = p.ride;
       if (!r) continue;
+      if (!p.clientReady && Date.now() - room.startedAt < 15000) continue;
 
       if (r.crash > 0) {
         if (!p.respawning) {
@@ -485,8 +495,14 @@ setInterval(() => {
         p.crashTimer += dt;
         if (p.crashTimer >= RESPAWN_DELAY_S) {
           if (room.mode === 'competitive_race') {
-            // Competitive Race: reset ONLY this individual player to Leg 1 START, reset ONLY their checkpoints & timer
-            initPlayerRide(room, p, true);
+            // Competitive Race: respawn ONLY this player at their last passed checkpoint (or Leg 1 START if cp === 0)
+            const cp = p.checkpoints > 0 ? cfg.checkpoints[p.checkpoints - 1] : null;
+            if (cp) {
+              p.leg = cp.leg;
+              initPlayerRide(room, p, false, cp.s, c.start[1], 0);
+            } else {
+              initPlayerRide(room, p, true);
+            }
           } else {
             // Free Ride: individual recovery near crash site on current leg
             const respawnS = Math.max(c.start[0], Math.min(r.s, c.finish - 20));

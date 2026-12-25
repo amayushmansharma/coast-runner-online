@@ -211,6 +211,10 @@ export class NetClient {
     this.send({ type: 'crash_notice' });
   }
 
+  notifyReady() {
+    if (this.active || this.countdown > 0) this.send({ type: 'client_ready' });
+  }
+
   consumeRespawn(g) {
     const m = this.pendingRespawn;
     if (!m) return false;
