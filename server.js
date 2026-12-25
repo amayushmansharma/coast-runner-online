@@ -223,6 +223,7 @@ function beginMatchAfterBarrier(room) {
   }
   if (room.mode === 'competitive_race') {
     const startAt = Date.now() + 3000;
+    room.countdownStartAt = startAt;
     room.state = 'countdown';
     broadcast(room, roomPayload(room));
     broadcast(room, { type: 'countdown', seconds: 3, startAt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
@@ -383,8 +384,12 @@ wss.on('connection', ws => {
               client.roomCode = room.code;
               send(ws, { type: 'welcome', playerId: p.id, serverTime: Date.now(), reconnected: true });
               send(ws, roomPayload(room));
-              if (room.state === 'playing') {
-                const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
+              const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
+              if (room.state === 'loading') {
+                send(ws, { type: 'prepare_race', course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+              } else if (room.state === 'countdown') {
+                send(ws, { type: 'countdown', seconds: Math.max(1, Math.ceil(((room.countdownStartAt || Date.now()) - Date.now()) / 1000)), startAt: room.countdownStartAt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+              } else if (room.state === 'playing') {
                 send(ws, { type: 'race_go', course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
               }
               broadcast(room, roomPayload(room), p.id);

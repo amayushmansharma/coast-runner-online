@@ -389,6 +389,7 @@ export class NetClient {
     }
     const span = Math.max(1, b.localAt - a.localAt);
     const t = clamp((target - a.localAt) / span, 0, 1);
+    const extra = target > b.localAt ? clamp((target - b.localAt) / 1000, 0, 0.12) : 0;
     const mapA = (this._mapA ||= new Map());
     mapA.clear();
     for (const pa of a.data.players) mapA.set(pa.id, pa);
@@ -396,6 +397,7 @@ export class NetClient {
       if (pb.id === this.playerId) continue;
       const pa = mapA.get(pb.id) || pb;
       const cont = (pa.leg || 1) === (pb.leg || 1) && Math.abs(pb.s - pa.s) <= 40;
+      const ext = extra > 0 && !pb.crash && pb.v > 2 ? extra : 0;
       const cur = [];
       for (let i = 0; i < pb.cur.length; i++) {
         const c = pb.cur[i];
@@ -406,8 +408,8 @@ export class NetClient {
         name: pb.name,
         slot: pb.slot,
         leg: pb.leg || 1,
-        s: cont ? mix(pa.s, pb.s, t) : pb.s,
-        u: cont ? mix(pa.u, pb.u, t) : pb.u,
+        s: (cont ? mix(pa.s, pb.s, t) : pb.s) + pb.v * ext,
+        u: (cont ? mix(pa.u, pb.u, t) : pb.u) + pb.vu * ext,
         v: mix(pa.v, pb.v, t),
         vu: mix(pa.vu, pb.vu, t),
         lean: cont ? mix(pa.lean, pb.lean, t) : pb.lean,
