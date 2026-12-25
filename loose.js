@@ -32,6 +32,6 @@ export class Loose{
       A.set(P,o);A[o+3]=s;A.set(x.q,o+4);A.set(b.P,o+8);A.set(b.q,o+12);A.set(k.s.c,o+16);A[o+19]=x.c??.5;o+=FLOATS;this.last.set(x.o,{P,q:x.q,n:this.seen})}
     this.n=o/FLOATS;return this.out.subarray(0,o)}
   // what the ground needs to know: a ball round all of them, then each one. w: its radius, or for a standing cone minus its height
-  shades(list,cam,F,at){F.fill(0,at,at+4+SHADES*4);if(!list.length)return;const d=x=>hypot(x.at[0]-cam[0],x.at[1]-cam[1]);const l=list.filter(x=>x.r>.09||x.up).sort((a,b)=>d(a)-d(b)).slice(0,SHADES);if(!l.length)return;const m=[0,1,2].map(j=>l.reduce((s,x)=>s+x.at[j],0)/l.length);let r=0;for(const x of l)r=max(r,hypot(...x.at.map((v,j)=>v-m[j]))+(x.up?.8:x.r*1.3));
+  shades(list,cam,F,at){F.fill(0,at,at+4+SHADES*4);if(!list.length)return;const d=x=>hypot(x.at[0]-cam[0],x.at[1]-cam[1]);const l=list.filter(x=>x.at&&(x.r>.09||x.up)).sort((a,b)=>d(a)-d(b)).slice(0,SHADES);if(!l.length)return;const m=[0,1,2].map(j=>l.reduce((s,x)=>s+x.at[j],0)/l.length);let r=0;for(const x of l)r=max(r,hypot(...x.at.map((v,j)=>v-m[j]))+(x.up?.8:x.r*1.3));
     F.set([...m,r],at);l.forEach((x,i)=>F.set(x.up?[x.at[0],x.at[1],x.at[2],-1]:[...x.at,x.r],at+4+i*4))}
 }

@@ -229,7 +229,7 @@ function leaveRoom(client) {
     return;
   }
   if (room.hostId === client.id) {
-    const nextHost = room.players.values().next().value;
+    const nextHost = [...room.players.values()].find(x => x.connected) || room.players.values().next().value;
     room.hostId = nextHost.id;
     nextHost.ready = true;
     broadcast(room, { type: 'room_notice', text: `${nextHost.name} is now host` });
@@ -289,14 +289,17 @@ function maybeFinishLoadingBarrier(room) {
 function startCountdownOrPlay(room) {
   const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
   clearRoomTimers(room);
+  room.rematchGraceUntil = 0;
   room.tick = 0;
   room.salt = (Math.random() * 1e5) | 0;
   room.finishOrder = [];
   room.state = 'loading';
+  const now = Date.now();
   for (const p of room.players.values()) {
     p.crashCount = 0;
     p.score = 0;
     p.clientReady = false;
+    p.joinedAt = now;
     initPlayerRide(room, p, true);
   }
   broadcast(room, roomPayload(room));
@@ -542,6 +545,7 @@ wss.on('connection', ws => {
         const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
         if (room.state === 'playing') {
           player.clientReady = false;
+          player.joinedAt = Date.now();
           initPlayerRide(room, player, true);
           send(ws, roomPayload(room));
           send(ws, { type: 'race_go', salt: room.salt, course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
@@ -808,7 +812,7 @@ setInterval(() => {
     for (const p of room.players.values()) {
       const r = p.ride;
       if (!r) continue;
-      if (!p.clientReady && Date.now() - room.startedAt < 90000) continue;
+      if (!p.clientReady && Date.now() - (p.joinedAt || room.startedAt) < 90000) continue;
       if (p.finishTime > 0) continue;
 
       if (r.crash > 0) {
