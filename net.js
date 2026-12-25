@@ -298,6 +298,7 @@ export class NetClient {
         id: pb.id,
         name: pb.name,
         slot: pb.slot,
+        leg: pb.leg || 1,
         s: mix(pa.s, pb.s, t),
         u: mix(pa.u, pb.u, t),
         v: mix(pa.v, pb.v, t),
@@ -312,30 +313,46 @@ export class NetClient {
     return out;
   }
 
-  // Builds a view.mate object for the nearest visible remote player so main.js renders them in full 3D
-  primaryMateView(localRide) {
+  // Builds up to 3 independent view.mate objects for all remote players on the same leg within 180m
+  remoteMateViews(localRide) {
     const remotes = this.remotePlayers();
-    if (!remotes.length) return null;
-    let best = null, bestD = 1e9;
+    if (!remotes.length) return [];
+    const slotMap = (this._slotMap ||= new Map());
+    const activeIds = new Set(remotes.map(p => p.id));
+    for (const k of slotMap.keys()) if (!activeIds.has(k)) slotMap.delete(k);
     for (const p of remotes) {
-      const d = Math.abs(p.s - localRide.s);
-      if (d < bestD) { bestD = d; best = p; }
+      if (!slotMap.has(p.id)) {
+        const used = new Set(slotMap.values());
+        for (let i = 0; i < 3; i++) if (!used.has(i)) { slotMap.set(p.id, i); break; }
+      }
     }
-    if (!best || bestD > 160) return null;
-    const slip = Math.atan2(best.vu, Math.max(best.v, 1));
-    const r = matFromPath(localRide.path, best.s, best.u, best.lean, slip);
-    return {
-      t: localRide.time + 60,
-      r,
-      cur: best.cur.length ? best.cur : [{ clip: 0, t: 0.5, w: 1 }],
-      life: null,
-      lean: best.lean,
-      v: best.v,
-      s: best.s,
-      grit: 0,
-      depth: best.slideW,
-      side: best.slideW > 0.1 ? 1 : -1
-    };
+    const slots = [null, null, null];
+    for (const p of remotes) {
+      if (p.leg !== this.localLeg) continue;
+      if (Math.abs(p.s - localRide.s) > 180) continue;
+      const idx = slotMap.get(p.id);
+      if (idx === undefined) continue;
+      const slip = Math.atan2(p.vu, Math.max(p.v, 1));
+      const r = matFromPath(localRide.path, p.s, p.u, p.lean, slip);
+      slots[idx] = {
+        id: p.id,
+        t: localRide.time + 60,
+        r,
+        cur: p.cur.length ? p.cur : [{ clip: 0, t: 0.5, w: 1 }],
+        life: null,
+        lean: p.lean,
+        v: p.v,
+        s: p.s,
+        grit: 0,
+        depth: p.slideW,
+        side: p.slideW > 0.1 ? 1 : -1
+      };
+    }
+    return slots;
+  }
+
+  primaryMateView(localRide) {
+    return this.remoteMateViews(localRide).find(Boolean) || null;
   }
 }
 

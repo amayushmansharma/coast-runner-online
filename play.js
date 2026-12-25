@@ -19,23 +19,23 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   // ---------- draw every kind of place once behind the loading text, so nothing stalls later, and time it
   // how often the screen is refreshed, before anything heavy runs
   let period=1/60;{const t=[];await Promise.race([(async()=>{while(t.length<26)t.push(await new Promise(requestAnimationFrame))})(),new Promise(f=>setTimeout(f,1500))]);if(t.length>12)period=t.slice(1).map((x,i)=>x-t[i]).sort((a,b)=>a-b)[t.length>>2]/1000}
-  say('Warming up');LOAD.push(['Warming up',performance.now()/1e3]);let cost=0;
-  const warm=+(Q.get('warm')??6);for(const s of RUN.PLACES){g.ride=RUN.TWICE?.includes(s)?2:1;g.reset(s,21);for(let k=0;k<warm;k++){g.step(1/60,autopilot(g));frame(g.view(),1/60,g.time)}await D.queue.onSubmittedWorkDone()}
+  say('Warming up');LOAD.push(['Warming up',performance.now()/1e3]);let cost=0;const warmT0=performance.now(),waitGpu=()=>Promise.race([D.queue.onSubmittedWorkDone(),new Promise(f=>setTimeout(f,1500))]);
+  const warm=+(Q.get('warm')??6);for(const s of RUN.PLACES){g.ride=RUN.TWICE?.includes(s)?2:1;g.reset(s,21);for(let k=0;k<warm;k++){g.step(1/60,autopilot(g));frame(g.view(),1/60,g.time)}await waitGpu()}
   // then time each place with nothing in the way: the slowest one decides how many pictures a second to promise
-  const time=async s0=>{s0?g.reset(s0,21):g.reset(...START);cut();const go=async n=>{for(let k=0;k<n;k++){g.step(1/60,autopilot(g));frame(g.view(),1/60,g.time)}await D.queue.onSubmittedWorkDone()};await go(warm?4:1);const t0=performance.now(),n=warm?9:1;await go(n);return(performance.now()-t0)/n};
+  const time=async s0=>{s0?g.reset(s0,21):g.reset(...START);cut();const go=async n=>{for(let k=0;k<n;k++){g.step(1/60,autopilot(g));frame(g.view(),1/60,g.time)}await waitGpu()};await go(warm?4:1);const t0=performance.now(),n=warm?9:1;await go(n);return(performance.now()-t0)/n};
   // other programs and a chip that has not sped up yet only ever make a place look slower than it is, so the slowest one is timed again until it stops getting faster, and its best time counts
   // once all of them have been timed, only the slowest one is timed again at another size
   let hard=null;const survey=async()=>{if(hard!==null)return Math.min(await time(hard),await time(hard));if(warm)await time(0);const q=warm?RUN.SURVEY||[0,...RUN.PLACES.filter((_,i)=>i%2)]:[0],t=[];for(const s of q)t.push(await time(s));
-    for(let k=0;warm&&k<5;k++){const m=Math.max(...t),i=t.indexOf(m);t[i]=Math.min(m,await time(q[i]));if(t[i]>m*.97)break}hard=q[t.indexOf(Math.max(...t))];return Math.max(...t)};
+    for(let k=0;warm&&k<5&&performance.now()-warmT0<7000;k++){const m=Math.max(...t),i=t.indexOf(m);t[i]=Math.min(m,await time(q[i]));if(t[i]>m*.97)break}hard=q[t.indexOf(Math.max(...t))];return Math.max(...t)};
   cost=await survey();
   // two ways to spend the graphics card, Q changes between them. smooth: drawn smaller where that is what 60 a second takes, the steadying pass fills in the rest. sharp, how the page starts: full size at an even 30, and at 40 on a 120 Hz screen once a whole ride has shown that there is room
   const ways={smooth:{scale,cost,out},sharp:{scale,cost,out}};let way='sharp';
-  if(warm&&!Q.get('scale')){const full=cost,to=async(ms,low)=>{let k=1,c=full;for(let i=0;i<3&&c>ms*1.04&&k>low;i++){k=i?Math.max(low,k*.94):clamp(Math.sqrt(Math.max(.1,(ms/full-.39)/.61)),low,1);scale=k;fit();c=await survey()}return{scale:k,cost:c}};   // about .39 of the time does not depend on the size
+  if(warm&&!Q.get('scale')){const full=cost,to=async(ms,low)=>{let k=1,c=full;for(let i=0;i<3&&c>ms*1.04&&k>low&&performance.now()-warmT0<9000;i++){k=i?Math.max(low,k*.94):clamp(Math.sqrt(Math.max(.1,(ms/full-.39)/.61)),low,1);scale=k;fit();c=await survey()}return{scale:k,cost:c}};   // about .39 of the time does not depend on the size
     // the smooth one is only worked out, not timed: timing it as well made up half of the loading time
     const guess=ms=>{const k=clamp(Math.sqrt(Math.max(.1,(ms/full-.39)/.61)),.72,1);return{scale:k,cost:full*(.39+.61*k*k)}};ways.smooth=guess(14);if(ways.smooth.cost>15.8)ways.smooth=guess(period<.0105?20:27);ways.smooth.out=Math.min(out,full>20.5?2.1e6:3.7e6);
     // too much for this card: first fewer pixels on the screen, only then fewer that are drawn
-    if(full>27.5){for(const o of[4.5e6,3.7e6,2.1e6,0])if(cost>27.5&&out>o){out=o;fit();cost=await survey()}ways.sharp={scale,cost,out};if(cost>27.5){ways.sharp=await to(28,.8);if(ways.sharp.cost>33)ways.sharp=await to(28,.6);ways.sharp.out=out}}
-    if(full>17.5){way='smooth';({scale,cost,out}=ways[way]);fit();if(full>20.5)ways.smooth.cost=cost=await survey()}else{({scale,cost,out}=ways[way]);fit()}}
+    if(full>27.5&&performance.now()-warmT0<7000){for(const o of[4.5e6,3.7e6,2.1e6,0])if(cost>27.5&&out>o){out=o;fit();cost=await survey()}ways.sharp={scale,cost,out};if(cost>27.5){ways.sharp=await to(28,.8);if(ways.sharp.cost>33)ways.sharp=await to(28,.6);ways.sharp.out=out}}
+    if(full>17.5){way='smooth';({scale,cost,out}=ways[way]);fit();if(full>20.5&&performance.now()-warmT0<7000)ways.smooth.cost=cost=await survey()}else{({scale,cost,out}=ways[way]);fit()}}
   // ---------- keys, gamepad, touch
   const down=new Set(),K={ArrowLeft:'l',KeyA:'l',ArrowRight:'r',KeyD:'r',ArrowUp:'u',KeyW:'u',Space:'s',ArrowDown:'s',KeyS:'s',ShiftLeft:'s',ShiftRight:'s'};let mine=false,steer=0,paused=false,rides=0,downs=0;   // rides: how often the person has already come to the end of one, down or in the gravel. downs: how often down
   // hurry: a fall is over at .9 s. the jump keys ask for that from the moment the fall can be seen, a steering key only later, since most of those are still an answer to the bend
@@ -122,7 +122,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   let load=[],risen=false;const rise=()=>{const l=load;load=[];if(force||filming||risen||rate!==30||period>=.0105||way!=='sharp'||l.length<700)return;l.sort((a,b)=>a-b);if(l[0]>0&&l[Math.floor(l.length*.95)]<20){risen=true;rate=best=40;slow=0;tries=9}}
   const pace=now=>{const d=(now-last)/1000;last=now;if(d>0&&d<.1){times[tI]=d;tI=(tI+1)%40;if(tN<40)tN++;if(tN>12&&(tI%15===0||!best)){tSort.set(times.subarray(0,tN));tSort.subarray(0,tN).sort();period=tSort[tN>>2];if(!force&&(tN>20&&!best||period<.0105&&rate===30&&fits()>30))best=rate=fits()}}return d};
   // the first second and a half is drawn behind the loading text, at the real pace, so that the graphics card is up to speed. then the ride opens out of white
-  let live=Q.has('slow'),born=0,demos=1;const open=()=>{LOAD.push(['done',performance.now()/1e3]);live=true;begin();g.events.length=0;cut();fresh();lastNear=-9;slow=0;seen.length=0;fade=1;fadeTo=0;say('');if(!mine)$('tip').classList.remove('off');if(start.picked)snd.wake()};g.reset(...START);cut();if(live)open();
+  let live=Q.has('slow'),born=0,demos=1;const open=()=>{LOAD.push(['done',performance.now()/1e3]);live=true;begin();g.events.length=0;cut();fresh();lastNear=-9;slow=0;seen.length=0;fade=1;fadeTo=0;say('');if(!mine)$('tip').classList.remove('off');if(start.picked)snd.wake()};g.reset(...START);cut();if(live||net.active||net.countdown>0)open();
   // at most three pictures are under way at once, which only acts when the graphics card is really jammed. two cost a frame a second on the M1 Pro and cured no long picture. RIDE.line=0 takes the limit away
   let line=0;let LINE=+(Q.get('line')??0)||99;
   net.onCheckpoint = m => { pop(`CHECKPOINT ${m.cp}/${m.total}`, `${m.time.toFixed(1)} s`, 1400, 1); };
@@ -140,7 +140,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
     document.body.classList.add('over');
   };
   const loop=now=>{requestAnimationFrame(loop);pace(now);if(now-lastDraw<(1/rate-period*.6)*1000||line>=LINE)return;   // by the clock, not by counting refreshes: the browser leaves some out while the graphics card is busy
-    const real=(now-lastDraw)/1000;lastDraw=now;show(now);if(!live&&(born+=Math.min(real,.5))>1.5)open();if(real>.25&&!Q.has('slow')||paused||testing||prep||document.hidden){return}
+    const real=(now-lastDraw)/1000;lastDraw=now;show(now);if(!live&&((born+=Math.min(real,.5))>1.5||net.active||net.countdown>0))open();if(real>.25&&!Q.has('slow')||paused||testing||prep||document.hidden){return}
     const dt=filming&&now-rolled<1200?1/rate:Math.min(1,Math.max(1,Math.round(real/period))*period);ema+=(real-ema)*.05;if(live){log.push([g.s,real*1e3,work,parts,stats.gpu,stats.parts,now-told[1]<250?told[0]:'']);load.push(stats.gpu)}const begun=performance.now();seen.push(real);if(seen.length>120)seen.shift();
     if(!force&&best){const l=rates();if(rate>30){slow=real>1/rate+period*.6?slow+1:Math.max(0,slow-.12);if(slow>14){rate=l[Math.min(l.length-1,l.indexOf(rate)+1)]||30;slow=0}}}
     const isOnline=!!(net.active||net.countdown>0);
@@ -171,7 +171,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
     if(ended){if(!panel.shown&&ended>.35){panel.shown=true;panel.e.classList.remove('off');document.body.classList.add('over')}
       if(filming?.grab||filming?.stop&&!prep){if(ended>3.2)filming.stop()}else if(!mine&&ended>5)fadeTo=1}
     fade+=(fadeTo-fade)*(1-Math.exp(-dt*(fadeTo?g.crash||ended?11:5:rides?4.5:2.6)));if(fadeTo&&fade>.97){demos++;begin();cut();fadeTo=0;lastNear=-9;fresh();RIDES.push(log);if(RIDES.length>2)RIDES.shift();log=[];rise();if(rate<best&&tries<3){rate=best;tries++;slow=0}}veil.style.opacity=fade<.004?0:fade;
-    const view=g.view();if(isOnline){view.mate=net.primaryMateView(g);const gates=net.checkpointGates(g,FINISH);if(gates.length)view.loose=[...(view.loose||[]),...gates]}view.slow=calm;const ridden=performance.now()-begun;frame(view,dt,g.time);if(LINE<99){line++;const done=()=>{line--};D.queue.onSubmittedWorkDone().then(done,done)}filming?.grab?.(dt);snd.set(g,dt,calm);if(!g.crash&&!ended)map.set(g);work=performance.now()-begun;const sp=stats.split;parts=work>30&&sp?` (ride ${ridden.toFixed(0)}, body ${sp[0].toFixed(0)}, shadows ${sp[1].toFixed(0)}, picture ${sp[2].toFixed(0)}, sending ${sp[3].toFixed(0)}, sound ${(work-ridden-sp[0]-sp[1]-sp[2]-sp[3]).toFixed(0)})`:'';
+    const view=g.view();if(isOnline){view.mates=net.remoteMateViews(g);view.mate=view.mates.find(Boolean)||null;const gates=net.checkpointGates(g,FINISH);if(gates.length)view.loose=[...(view.loose||[]),...gates]}view.slow=calm;const ridden=performance.now()-begun;frame(view,dt,g.time);if(LINE<99){line++;const done=()=>{line--};D.queue.onSubmittedWorkDone().then(done,done)}filming?.grab?.(dt);snd.set(g,dt,calm);if(!g.crash&&!ended)map.set(g);work=performance.now()-begun;const sp=stats.split;parts=work>30&&sp?` (ride ${ridden.toFixed(0)}, body ${sp[0].toFixed(0)}, shadows ${sp[1].toFixed(0)}, picture ${sp[2].toFixed(0)}, sending ${sp[3].toFixed(0)}, sound ${(work-ridden-sp[0]-sp[1]-sp[2]-sp[3]).toFixed(0)})`:'';
     if(++shown%3===0&&mine&&!g.crash&&!ended)$('clock').firstChild.textContent=Math.max(0,g.time).toFixed(1);
     if(shown%3===0)RUN.hud?.(g,{mine,ended,map,snd,slow:calm});
     if(shown%6===0){$('mph').textContent=Math.round(g.v*2.23694);$('pts').textContent=num(g.score);{const n=g.crash||ended?0:g.chain,x=$('x');x.textContent=n>1?`x${n}`:'';x.style.opacity=n>1?clamp((4.5-(g.time-g.chainT))/1.2,.25,1):0}
