@@ -129,12 +129,16 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   net.onFinished = m => {
     ended = 1e-6;
     $('e_who').textContent = `Finished #${m.rank}`;
-    $('e_by').textContent = `${m.time.toFixed(2)} s · ${m.crashCount} crash${m.crashCount === 1 ? '' : 'es'}`;
+    const snap = net.snaps.at(-1)?.data;
+    const board = snap?.players?.filter(p => p.done > 0).sort((a, b) => a.rank - b.rank).map(p => `#${p.rank} ${p.name} ${p.done.toFixed(1)}s`).join(' · ');
+    $('e_by').textContent = board || `${m.time.toFixed(2)} s · ${m.crashCount} crash${m.crashCount === 1 ? '' : 'es'}`;
     const put = (k, v, w) => { $(k).textContent = v; $(k + '_').textContent = w; };
     put('e_t', `${m.time.toFixed(2)} s`, m.bestTime ? `best ${m.bestTime.toFixed(2)} s` : 'race time');
     put('e_a', `${m.checkpoints}/${m.totalCheckpoints}`, 'checkpoints');
     put('e_b', `${m.crashCount}`, 'crashes');
-    $('e_go').style.visibility = 'hidden';
+    $('e_do').textContent = 'leave room';
+    $('e_go').style.visibility = '';
+    $('e_go').onclick = () => { net.leaveRoom(); location.reload(); };
     panel.shown = true;
     panel.e.classList.remove('off');
     document.body.classList.add('over');

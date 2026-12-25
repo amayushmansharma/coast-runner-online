@@ -235,7 +235,7 @@ export function updateOnlineHud(snap) {
     const isRace = net.room?.mode === 'competitive_race';
     cpEl.textContent = isRace
       ? `CHECKPOINT ${me.cp || 0}/${totalCp} · POS ${meIdx + 1}/${sorted.length}`
-      : `LEG ${me.leg || 1}`;
+      : `LEG ${me.leg || 1} · RIDERS ${sorted.length}/4`;
   }
   const list = $('mp_list');
   list.replaceChildren();
@@ -250,7 +250,7 @@ export function updateOnlineHud(snap) {
     nm.textContent = p.name;
     const meta = document.createElement('span');
     meta.className = 'mp-meta';
-    meta.textContent = p.done ? `${p.done.toFixed(1)}s` : (p.crash ? 'CRASH' : `CP ${p.cp || 0}/${totalCp}`);
+    meta.textContent = p.conn === 0 ? 'OFFLINE' : p.done ? `${p.done.toFixed(1)}s` : (p.crash ? 'CRASH' : `CP ${p.cp || 0}/${totalCp}`);
     row.append(pos, nm, meta);
     list.append(row);
   });
