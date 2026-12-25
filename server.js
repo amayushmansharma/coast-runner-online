@@ -205,8 +205,9 @@ function startCountdownOrPlay(room) {
   }
 }
 
-const wss = new WebSocketServer({ host: '127.0.0.1', port: PORT });
-console.log(`[Coast Runner Online] WebSocket server listening on ws://127.0.0.1:${PORT}`);
+const HOST = process.env.WS_HOST || '0.0.0.0';
+const wss = new WebSocketServer({ host: HOST, port: PORT });
+console.log(`[Coast Runner Online] WebSocket server listening on ws://${HOST}:${PORT}`);
 
 wss.on('connection', ws => {
   ws._lastPong = Date.now();
