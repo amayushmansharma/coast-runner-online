@@ -212,8 +212,12 @@ export function initOnline(onRaceStart) {
   net.onHud = snap => updateOnlineHud(snap);
 }
 
+let lastHudAt = 0;
 export function updateOnlineHud(snap) {
   if (!net.active || !snap) return;
+  const now = performance.now();
+  if (snap.state !== 'finished' && now - lastHudAt < 200) return;
+  lastHudAt = now;
   $('mp_hud').hidden = false;
   $('mp_ping').textContent = `${net.rtt} ms`;
   const sorted = [...snap.players].sort((a, b) => {

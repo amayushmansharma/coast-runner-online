@@ -675,7 +675,7 @@ setInterval(() => {
             const respawnS = Math.max(c.start[0], Math.min(r.s - 18, c.finish - 20));
             initPlayerRide(room, p, false, respawnS, 14, 0);
           }
-          broadcast(room, {
+          send(p.ws, {
             type: 'player_respawned',
             playerId: p.id,
             mode: room.mode,

@@ -188,7 +188,7 @@ export class NetClient {
         break;
       case 'snapshot':
         this.snaps.push({ localAt: performance.now(), data: msg });
-        if (this.snaps.length > 16) this.snaps.shift();
+        if (this.snaps.length > 12) this.snaps.shift();
         if (msg.simHz) this.simHz = msg.simHz;
         if (msg.snapHz) this.snapHz = msg.snapHz;
         if (this.room) {
@@ -329,7 +329,7 @@ export class NetClient {
 
   // Visible 3D checkpoint gate pylons on the road shoulders (using P.cone)
   checkpointGates(localRide, finishS) {
-    if (!this.active) return [];
+    if (!this.active || this.room?.mode !== 'competitive_race') return (this._emptyGates ||= []);
     const course = this.room?.course || 'coast';
     const midS = course === 'canyon' ? 720 : course === 'forest' ? 820 : 560;
     const gates = [midS, finishS];
@@ -353,9 +353,11 @@ export class NetClient {
     return out;
   }
 
-  // Returns interpolated remote players for mini-map & 3D rendering
+  // Returns interpolated remote players for mini-map & 3D rendering (reuses arrays to avoid per-frame GC)
   remotePlayers() {
-    if (this.snaps.length === 0) return [];
+    const out = (this._remotes ||= []);
+    out.length = 0;
+    if (this.snaps.length === 0) return out;
     const target = performance.now() - INTERP_MS;
     let a = this.snaps[0], b = this.snaps[this.snaps.length - 1];
     for (let i = 0; i < this.snaps.length - 1; i++) {
@@ -367,12 +369,18 @@ export class NetClient {
     }
     const span = Math.max(1, b.localAt - a.localAt);
     const t = clamp((target - a.localAt) / span, 0, 1);
-    const mapA = new Map(a.data.players.map(p => [p.id, p]));
-    const out = [];
+    const mapA = (this._mapA ||= new Map());
+    mapA.clear();
+    for (const pa of a.data.players) mapA.set(pa.id, pa);
     for (const pb of b.data.players) {
       if (pb.id === this.playerId) continue;
       const pa = mapA.get(pb.id) || pb;
       const cont = (pa.leg || 1) === (pb.leg || 1) && Math.abs(pb.s - pa.s) <= 40;
+      const cur = [];
+      for (let i = 0; i < pb.cur.length; i++) {
+        const c = pb.cur[i];
+        cur.push({ clip: c[0], t: c[1], w: c[2] });
+      }
       out.push({
         id: pb.id,
         name: pb.name,
@@ -386,7 +394,7 @@ export class NetClient {
         slideW: mix(pa.slideW, pb.slideW, t),
         tuck: mix(pa.tuck, pb.tuck, t),
         crash: pb.crash,
-        cur: pb.cur.map(([clip, ct, w]) => ({ clip, t: ct, w }))
+        cur
       });
     }
     return out;
@@ -394,23 +402,32 @@ export class NetClient {
 
   // Builds dense list of up to 3 independent view.mate objects for visible remote players on same leg within 240m
   remoteMateViews(localRide) {
+    const out = (this._mateViews ||= []);
+    out.length = 0;
     const remotes = this.remotePlayers();
-    if (!remotes.length) { this.activeSlots = 0; return []; }
+    if (!remotes.length) { this.activeSlots = 0; return out; }
     const slotMap = (this._slotMap ||= new Map());
-    const activeIds = new Set(remotes.map(p => p.id));
+    const activeIds = (this._activeIds ||= new Set());
+    activeIds.clear();
+    for (const p of remotes) activeIds.add(p.id);
     for (const k of slotMap.keys()) if (!activeIds.has(k)) slotMap.delete(k);
     for (const p of remotes) {
       if (!slotMap.has(p.id)) {
-        const used = new Set(slotMap.values());
+        const used = (this._usedSlots ||= new Set());
+        used.clear();
+        for (const v of slotMap.values()) used.add(v);
         for (let i = 0; i < 3; i++) if (!used.has(i)) { slotMap.set(p.id, i); break; }
       }
     }
-    const visible = remotes
-      .filter(p => p.leg === this.localLeg && Math.abs(p.s - localRide.s) <= 240)
-      .sort((a, b) => Math.abs(a.s - localRide.s) - Math.abs(b.s - localRide.s))
-      .slice(0, 3);
-    const out = [];
-    for (const p of visible) {
+    const vis = (this._visRemotes ||= []);
+    vis.length = 0;
+    for (const p of remotes) {
+      if (p.leg === this.localLeg && Math.abs(p.s - localRide.s) <= 240) vis.push(p);
+    }
+    if (vis.length > 1) vis.sort((a, b) => Math.abs(a.s - localRide.s) - Math.abs(b.s - localRide.s));
+    const lim = Math.min(3, vis.length);
+    for (let i = 0; i < lim; i++) {
+      const p = vis[i];
       const idx = slotMap.get(p.id);
       if (idx === undefined) continue;
       const slip = Math.atan2(p.vu, Math.max(p.v, 1));
