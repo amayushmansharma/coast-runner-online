@@ -326,7 +326,16 @@ export class NetClient {
     const m = this.pendingRespawn;
     if (!m) return false;
     this.pendingRespawn = null;
+    const keepScore = g.score || 0, keepSlides = g.slides || 0, keepPasses = g.passes || 0;
+    const keepChain = g.chain || 0, keepChainT = g.chainT ?? -9;
     g.reset(m.s, m.v, m.u, 0);
+    g.score = keepScore;
+    g.slides = keepSlides;
+    g.passes = keepPasses;
+    g.chain = keepChain;
+    g.chainT = keepChainT;
+    g.crash = 0;
+    g.fall = null;
     g.mine = true;
     g.time = m.raceTime || 0;
     return true;
@@ -342,23 +351,27 @@ export class NetClient {
   }
 
   reconcile(g) {
-    const latest = this.snaps.at(-1)?.data;
+    const latestSnap = this.snaps.at(-1);
+    const latest = latestSnap?.data;
     if (!latest) return;
     const me = latest.players.find(p => p.id === this.playerId);
     if (!me) return;
     if (me.crash || g.crash > 0 || me.leg !== this.localLeg) return;
-    const ds = me.s - g.s;
-    const du = me.u - g.u;
+    const ageS = clamp((performance.now() - latestSnap.localAt + this.rtt * 0.5) / 1000, 0, 0.18);
+    const predS = me.s + me.v * ageS;
+    const predU = me.u + me.vu * ageS;
+    const ds = predS - g.s;
+    const du = predU - g.u;
     const dv = me.v - g.v;
     this.driftS = +ds.toFixed(2);
     this.driftU = +du.toFixed(2);
-    // Smooth reconciliation for latency/jitter; hard snap only on large divergence
-    if (Math.abs(ds) > 12 || Math.abs(du) > 3.2) {
-      g.s = me.s; g.u = me.u; g.v = me.v; g.vu = me.vu;
+    // Smooth reconciliation after latency compensation; avoid dragging local rider backward
+    if (Math.abs(ds) > 16 || Math.abs(du) > 4.0) {
+      g.s = predS; g.u = predU; g.v = me.v; g.vu = me.vu;
     } else {
-      if (Math.abs(ds) > 0.6) g.s += ds * 0.08;
-      if (Math.abs(du) > 0.18) g.u += du * 0.12;
-      if (Math.abs(dv) > 0.8) g.v += dv * 0.08;
+      if (Math.abs(ds) > 2.2) g.s += ds * 0.05;
+      if (Math.abs(du) > 0.5) g.u += du * 0.08;
+      if (Math.abs(dv) > 1.5) g.v += dv * 0.06;
     }
   }
 
