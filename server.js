@@ -1,3 +1,6 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { use, Path, FINISH, clamp } from './world.js';
 import { begin, Ride, START } from './game.js';
@@ -5,7 +8,7 @@ import coast from './run-coast.js';
 import canyon from './run-canyon.js';
 import forest from './run-forest.js';
 
-const PORT = Number(process.env.WS_PORT || 8766);
+const PORT = Number(process.env.PORT || process.env.WS_PORT || 8765);
 const MAX_PLAYERS = 4;
 const SIM_HZ = 60;
 const SNAP_HZ = 20;
@@ -206,8 +209,43 @@ function startCountdownOrPlay(room) {
 }
 
 const HOST = process.env.WS_HOST || '0.0.0.0';
-const wss = new WebSocketServer({ host: HOST, port: PORT });
-console.log(`[Coast Runner Online] WebSocket server listening on ws://${HOST}:${PORT}`);
+const ROOT = process.cwd();
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.bin': 'application/octet-stream',
+  '.woff2': 'font/woff2',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav'
+};
+const httpServer = http.createServer((req, res) => {
+  const urlPath = (req.url || '/').split('?')[0];
+  let rel = decodeURIComponent(urlPath === '/' ? '/index.html' : urlPath);
+  const filePath = path.resolve(ROOT, '.' + rel);
+  if (!filePath.startsWith(ROOT + path.sep) && filePath !== ROOT) {
+    res.writeHead(403); res.end('Forbidden'); return;
+  }
+  fs.readFile(filePath, (err, data) => {
+    if (err) { res.writeHead(404); res.end('Not found'); return; }
+    const ext = path.extname(filePath).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-store'
+    });
+    res.end(data);
+  });
+});
+const wss = new WebSocketServer({ server: httpServer });
+httpServer.listen(PORT, HOST, () => {
+  console.log(`[Coast Runner Online] HTTP + WebSocket server listening on http://${HOST}:${PORT}`);
+});
 
 wss.on('connection', ws => {
   ws._lastPong = Date.now();

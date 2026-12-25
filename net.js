@@ -63,10 +63,11 @@ export class NetClient {
       return Promise.resolve();
     }
     return new Promise((resolve, reject) => {
-      const url = `ws://${location.hostname || '127.0.0.1'}:8766`;
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = new URLSearchParams(location.search).get('ws') || (location.host ? `${proto}//${location.host}` : 'ws://127.0.0.1:8765');
       const ws = new WebSocket(url);
       this.ws = ws;
-      const to = setTimeout(() => reject(new Error('Multiplayer server unreachable on port 8766')), 4000);
+      const to = setTimeout(() => reject(new Error('Multiplayer server unreachable')), 6000);
       ws.onopen = () => {
         clearTimeout(to);
         this.connected = true;
