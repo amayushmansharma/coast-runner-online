@@ -731,15 +731,6 @@ wss.on('connection', ws => {
 // Authoritative 60 Hz simulation step
 setInterval(() => {
   const dt = 1 / SIM_HZ;
-  for (let i = matchQueue.length - 1; i >= 0; i--) {
-    const q = matchQueue[i];
-    if (!q.ws || q.ws.readyState !== 1) {
-      matchQueue.splice(i, 1);
-    } else if (now - q.enqueuedAt > 20000) {
-      matchQueue.splice(i, 1);
-      send(q.ws, { type: 'match_timeout', message: 'No other riders found right now. Try creating a room!' });
-    }
-  }
   for (const room of rooms.values()) {
     if (room.state !== 'playing') continue;
     const c = COURSES[room.course] || COURSES.coast;
@@ -934,10 +925,6 @@ setInterval(() => {
 // Stale connection & heartbeat check
 setInterval(() => {
   const now = Date.now();
-  for (const ws of wss.clients) {
-    if (ws.readyState !== 1) continue;
-    ws.ping();
-  }
   for (let i = matchQueue.length - 1; i >= 0; i--) {
     const q = matchQueue[i];
     if (!q.ws || q.ws.readyState !== 1) {
@@ -946,6 +933,10 @@ setInterval(() => {
       matchQueue.splice(i, 1);
       send(q.ws, { type: 'match_timeout', message: 'No other riders found right now. Try creating a room!' });
     }
+  }
+  for (const ws of wss.clients) {
+    if (ws.readyState !== 1) continue;
+    ws.ping();
   }
   for (const room of rooms.values()) {
     for (const p of room.players.values()) {
