@@ -36,7 +36,7 @@ canvas{display:block;width:100vw;height:100vh;touch-action:none}
 #s_online{margin-left:10px;padding:.52em 1.15em;border:1.5px solid #e67b20;border-radius:999px;background:#1d2c3ae6;color:#ede3ca;font:inherit;font-size:clamp(15px,2vh,19px);font-weight:700;letter-spacing:.03em;cursor:pointer;transition:background .15s,transform .15s}
 #s_online:hover{background:#c23b18;border-color:#f4c446;transform:translateY(-1px)}
 #online{position:fixed;inset:0;z-index:12;display:grid;place-items:center;background:radial-gradient(circle at 50% 35%,#132030e6,#060b12f2);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);color:#ede3ca;padding:20px;animation:olFade .2s ease-out}
-#online[hidden]{display:none}
+#online[hidden],#online [hidden]{display:none!important}
 @keyframes olFade{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:none}}
 .ol-card{width:min(540px,94vw);background:linear-gradient(165deg,#172536f5,#0e1824fa);border:1px solid #354c66;border-radius:18px;padding:26px 28px;box-shadow:0 28px 72px #000b,inset 0 1px 0 #ffffff14}
 .ol-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
@@ -54,6 +54,7 @@ canvas{display:block;width:100vw;height:100vh;touch-action:none}
 .ol-btn.pri:hover{background:linear-gradient(135deg,#ea5428,#c93916)}
 .ol-btn.is-ready{background:#1f6f43;border-color:#34a867;color:#fff}
 .ol-err{margin:12px 0 0;padding:10px 13px;border-radius:10px;background:#4d1812e6;border:1px solid #c23b18;color:#ffd8cc;font-size:13px}
+.ol-err.info{background:#2a2414e6;border-color:#e67b20;color:#ffe6b5}
 .ol-code-box{display:flex;align-items:center;justify-content:space-between;background:#0a121c;border:1px solid #2e445c;border-radius:12px;padding:12px 16px;margin-bottom:14px}
 .ol-code{font-size:28px;font-weight:800;letter-spacing:.24em;color:#f4c446;font-variant-numeric:tabular-nums}
 .ol-slots{display:flex;flex-direction:column;gap:8px;margin:14px 0}

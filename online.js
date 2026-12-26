@@ -19,10 +19,11 @@ export function pushFeed(text, color = '#f4c446') {
   setTimeout(() => el.remove(), 3700);
 }
 
-function setErr(msg) {
+function setErr(msg, isInfo = false) {
   const el = $('ol_err');
   if (!el) return;
   el.textContent = msg || '';
+  el.classList.toggle('info', !!isInfo);
   el.hidden = !msg;
 }
 
@@ -102,6 +103,8 @@ export function initOnline(onRaceStart) {
   openBtn.onclick = () => {
     setErr('');
     panel.hidden = false;
+    net.wake();
+    net.connect().catch(() => {});
   };
   $('ol_back').onclick = () => {
     setErr('');
@@ -128,44 +131,44 @@ export function initOnline(onRaceStart) {
     if (sessionStorage.getItem('cr_auto_lobby')) {
       sessionStorage.removeItem('cr_auto_lobby');
       panel.hidden = false;
-      net.connect().catch(() => {});
+      net.wake();
+      net.connectWithWake(msg => setErr(msg, true)).then(() => setErr('')).catch(e => setErr(e.message));
     }
   } catch {}
 
-  $('ol_create').onclick = async () => {
-    setErr('');
+  let actionBusy = false;
+  const runOnline = async fn => {
+    if (actionBusy) return;
+    actionBusy = true;
+    setErr('Connecting to multiplayer server...', true);
     try {
-      await net.createRoom({
-        name: getName(),
-        mode: $('ol_create_mode').value,
-        course: $('ol_create_course').value
-      });
+      await fn(msg => setErr(msg, true));
+      setErr('');
     } catch (e) { setErr(e.message); }
+    finally { actionBusy = false; }
   };
 
-  $('ol_join').onclick = async () => {
-    setErr('');
+  $('ol_create').onclick = () => runOnline(onStatus => net.createRoom({
+    name: getName(),
+    mode: $('ol_create_mode').value,
+    course: $('ol_create_course').value
+  }, onStatus));
+
+  $('ol_join').onclick = () => {
     const code = ($('ol_join_code').value || '').trim().toUpperCase();
     if (!code) { setErr('Enter a 4-character room code.'); return; }
-    try {
-      await net.joinRoom({ code, name: getName() });
-    } catch (e) { setErr(e.message); }
+    runOnline(onStatus => net.joinRoom({ code, name: getName() }, onStatus));
   };
 
   $('ol_join_code')?.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); $('ol_join').click(); }
   });
 
-  $('ol_quick').onclick = async () => {
-    setErr('');
-    try {
-      await net.quickMatch({
-        name: getName(),
-        mode: $('ol_create_mode').value,
-        course: $('ol_create_course').value
-      });
-    } catch (e) { setErr(e.message); }
-  };
+  $('ol_quick').onclick = () => runOnline(onStatus => net.quickMatch({
+    name: getName(),
+    mode: $('ol_create_mode').value,
+    course: $('ol_create_course').value
+  }, onStatus));
 
   $('ol_cancel_match')?.addEventListener('click', () => {
     net.cancelMatch();

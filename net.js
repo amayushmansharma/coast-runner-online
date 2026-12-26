@@ -93,22 +93,52 @@ export class NetClient {
     this.pingTimer = null;
     this.lastInputAt = 0;
     this.lastInput = '';
+    this._connectPromise = null;
+    this._waking = false;
+  }
+
+  wsUrl() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const WS_PROD = 'wss://coast-runner.onrender.com';
+    const isLocal = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+    return new URLSearchParams(location.search).get('ws') || (isLocal ? `${proto}//${location.host}` : WS_PROD);
+  }
+
+  wake() {
+    if (this._waking || this.connected) return;
+    const url = this.wsUrl();
+    if (!/^wss:\/\//.test(url)) return;
+    this._waking = true;
+    const httpUrl = url.replace(/^wss:/, 'https:').replace(/\/?$/, '/package.json');
+    fetch(httpUrl, { mode: 'no-cors', cache: 'no-store' })
+      .catch(() => {})
+      .finally(() => { setTimeout(() => { this._waking = false; }, 10000); });
   }
 
   connect() {
-    if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) {
+    if (this.ws && this.ws.readyState === 1) {
       return Promise.resolve();
     }
-    return new Promise((resolve, reject) => {
-      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const WS_PROD = 'wss://coast-runner.onrender.com';
-      const isLocal = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-      const url = new URLSearchParams(location.search).get('ws') || (isLocal ? `${proto}//${location.host}` : WS_PROD);
+    if (this._connectPromise) {
+      return this._connectPromise;
+    }
+    const p = new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (ok, err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(to);
+        this._connectPromise = null;
+        ok ? resolve() : reject(err);
+      };
+      const url = this.wsUrl();
       const ws = new WebSocket(url);
       this.ws = ws;
-      const to = setTimeout(() => reject(new Error('Multiplayer server unreachable')), 6000);
+      const to = setTimeout(() => {
+        try { ws.close(); } catch {}
+        done(false, new Error('Multiplayer server unreachable'));
+      }, 15000);
       ws.onopen = () => {
-        clearTimeout(to);
         this.connected = true;
         this.manualLeave = false;
         this.reconnectAttempts = 0;
@@ -119,22 +149,28 @@ export class NetClient {
         this.pingTimer = setInterval(() => {
           if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'ping', t: performance.now() }));
         }, 2000);
-        resolve();
+        done(true);
       };
       ws.onerror = () => {
-        clearTimeout(to);
         this.connected = false;
-        reject(new Error('Multiplayer server unreachable'));
+        done(false, new Error('Multiplayer server unreachable'));
       };
       ws.onclose = () => {
         this.connected = false;
         if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
-        this.onMatchStatus?.({ queued: false, timeout: this.room ? undefined : 'Disconnected from server.' });
+        const wasConnecting = !settled;
+        done(false, new Error('Multiplayer server unreachable'));
         if (this.room && !this.manualLeave) {
+          this.onMatchStatus?.({ queued: false });
           this.scheduleReconnect();
         } else {
           this.reconnectState = 'disconnected';
           this.onReconnectState?.(this.reconnectState);
+          if (!wasConnecting && !this._retryingWake) {
+            this.onMatchStatus?.({ queued: false, timeout: 'Disconnected from server.' });
+          } else {
+            this.onMatchStatus?.({ queued: false });
+          }
         }
       };
       ws.onmessage = ev => {
@@ -143,6 +179,33 @@ export class NetClient {
         this.handle(msg);
       };
     });
+    this._connectPromise = p;
+    return p;
+  }
+
+  async connectWithWake(onStatus) {
+    if (this.ws && this.ws.readyState === 1) return;
+    this._retryingWake = true;
+    const deadline = Date.now() + 65000;
+    let attempt = 0;
+    try {
+      while (true) {
+        if (attempt > 0) {
+          this.wake();
+          onStatus?.('Waking up multiplayer server... (takes ~30–45s on free tier)');
+        }
+        try {
+          await this.connect();
+          return;
+        } catch (err) {
+          attempt++;
+          if (Date.now() >= deadline) throw new Error('Multiplayer server did not respond. Please refresh and try again.');
+          await new Promise(r => setTimeout(r, 2500));
+        }
+      }
+    } finally {
+      this._retryingWake = false;
+    }
   }
 
   send(obj) {
@@ -315,18 +378,18 @@ export class NetClient {
     }, delay);
   }
 
-  async createRoom({ name, mode, course }) {
-    await this.connect();
+  async createRoom({ name, mode, course }, onStatus) {
+    await this.connectWithWake(onStatus);
     this.send({ type: 'create_room', name, mode, course, sessionId: this.sessionId });
   }
 
-  async joinRoom({ code, name }) {
-    await this.connect();
+  async joinRoom({ code, name }, onStatus) {
+    await this.connectWithWake(onStatus);
     this.send({ type: 'join_room', code, name, sessionId: this.sessionId });
   }
 
-  async quickMatch({ name, mode, course }) {
-    await this.connect();
+  async quickMatch({ name, mode, course }, onStatus) {
+    await this.connectWithWake(onStatus);
     this.send({ type: 'quick_match', name, mode, course, sessionId: this.sessionId });
   }
 
