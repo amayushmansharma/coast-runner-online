@@ -243,10 +243,16 @@ export function initOnline(onRaceStart) {
     if (p) pushFeed(`${p.name} · CP ${m.cp}/${m.total}`, RIDER_COLORS[p.slot % 4]);
   };
   net.onReturnedLobby = () => {
+    const mw = $('mp_winner');
+    if (mw) mw.hidden = true;
     try { sessionStorage.setItem('cr_auto_lobby', '1'); } catch {}
     location.reload();
   };
   net.onRoom = room => {
+    if (!room) {
+      const mw = $('mp_winner');
+      if (mw) mw.hidden = true;
+    }
     renderRoom(room);
     if (room && room.state === 'finished') {
       updateOnlineHud({ state: 'finished', players: room.players.map(p => ({ ...p, done: p.finishTime, rank: p.finishRank, cp: p.checkpoints, rt: p.raceTime })) });
@@ -255,6 +261,8 @@ export function initOnline(onRaceStart) {
 
   net.onPrepare = msg => {
     panel.hidden = true;
+    const mw = $('mp_winner');
+    if (mw) mw.hidden = true;
     const cd = $('mp_cd');
     cd.textContent = 'LOADING...';
     cd.hidden = false;
@@ -288,6 +296,8 @@ export function initOnline(onRaceStart) {
 
   net.onStart = msg => {
     panel.hidden = true;
+    const mw = $('mp_winner');
+    if (mw) { mw.hidden = true; mw.classList.remove('compact'); }
     if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
     const cd = $('mp_cd');
     cd.textContent = msg.mode === 'competitive_race' ? 'GO!' : 'FREE RIDE';

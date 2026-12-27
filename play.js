@@ -57,8 +57,9 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   // ---------- start over: a white-out into the sun, then the top of the road again
   let fade=0,fadeTo=0,lastNear=-9,slid=false,tucked=false,whole=true;const bends=(RUN.BENDS||[]).map(b=>({...b,new:true}));const veil=$('veil');const restart=()=>{fadeTo=1};
   // what a new ride clears away
+  let winCompactTimer = null, firstWinner = null;
   let seenAt=0;const past=x=>seenAt<=x&&g.s>x;   // seenAt: the place in the last picture. a picture takes several small steps, so g.ps would miss most crossings
-  const fresh=()=>{ended=0;seenAt=g.s;word=null;queue=null;stays=0;popE.style.opacity=TRACE;panel.shown=false;panel.e.classList.add('off');document.body.classList.remove('over');whole=true;$('clock').lastChild.textContent=top.t?`best ${top.t.toFixed(1)}`:'';$('clock').classList.toggle('off',!mine);if(mine&&rides)pop(next?'Next ride':'Same ride','',1300);next=false};
+  const fresh=()=>{ended=0;seenAt=g.s;word=null;queue=null;stays=0;popE.style.opacity=TRACE;panel.shown=false;panel.e.classList.add('off');panel.e.classList.remove('is-winner');const eb=$('e_badge');if(eb)eb.hidden=true;if(winCompactTimer){clearTimeout(winCompactTimer);winCompactTimer=null}firstWinner=null;const mw=$('mp_winner');if(mw){mw.hidden=true;mw.classList.remove('compact')}document.body.classList.remove('over');whole=true;$('clock').lastChild.textContent=top.t?`best ${top.t.toFixed(1)}`:'';$('clock').classList.toggle('off',!mine);if(mine&&rides)pop(next?'Next ride':'Same ride','',1300);next=false};
   let next=false;   // Nico was beaten, so another ride comes
   // the words in the middle. their layer is there all the time, at least a trace of it, and only its opacity changes with the pictures: an animation that ends, or a layer that comes and goes over an HDR canvas, cost one picture of 65 ms each time
   let told=['',-1e9],word=null,stays=0;let queue=null;const popE=$('pop'),TRACE=.006,silent=Q.has('nopop'),show=now=>{if(queue&&now>=queue[4]){const q=queue;queue=null;pop(...q)}if(!word)return;const k=(now-word.at)/word.ms;if(k>=1){told=['end of '+told[0],now];word=null;popE.style.opacity=TRACE;return}
@@ -126,27 +127,62 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   // at most three pictures are under way at once, which only acts when the graphics card is really jammed. two cost a frame a second on the M1 Pro and cured no long picture. RIDE.line=0 takes the limit away
   let line=0;let LINE=+(Q.get('line')??0)||99;
   net.onCheckpoint = m => { pop(`CHECKPOINT ${m.cp}/${m.total}`, `${m.time.toFixed(1)} s`, 1400, 1); };
-  net.onOtherFinished = m => { pop(`${m.name} finished #${m.rank}`, `${m.time.toFixed(1)} s`, 1800, 1); };
+  const ord = n => n === 1 ? '1ST' : n === 2 ? '2ND' : n === 3 ? '3RD' : `${n}TH`;
+  const showWinnerBanner = m => {
+    const el = $('mp_winner');
+    if (!el) return;
+    firstWinner = m;
+    el.querySelector('.mw-k').textContent = 'CONGRATULATIONS · #1 WINNER';
+    el.querySelector('.mw-n').textContent = `🏆 ${m.name || 'Rider'}`;
+    el.querySelector('.mw-s').textContent = `${ord(m.rank)} PLACE · ${m.time.toFixed(2)} s · ${m.checkpoints}/${m.totalCheckpoints} CP · ${m.crashCount} CRASH${m.crashCount === 1 ? '' : 'ES'}`;
+    el.classList.remove('compact');
+    el.hidden = false;
+    if (winCompactTimer) clearTimeout(winCompactTimer);
+    winCompactTimer = setTimeout(() => { el.classList.add('compact'); }, 5000);
+  };
+  net.onOtherFinished = m => {
+    if (m.rank === 1) {
+      showWinnerBanner(m);
+    } else {
+      pop(`${m.name} finished #${m.rank}`, `${m.time.toFixed(2)} s`, 1800, 1);
+    }
+  };
   let lastFinishText = '';
   const refreshFinishBoard = () => {
     const snap = net.snaps.at(-1)?.data;
     if (!snap?.players?.length) return;
     const rows = [...snap.players].sort((a, b) => (a.rank || 99) - (b.rank || 99) || (b.cp || 0) - (a.cp || 0) || (b.ts || 0) - (a.ts || 0));
     const racing = rows.filter(p => !p.done).length;
-    const line = rows.map(p => p.done > 0 ? `#${p.rank} ${p.name} ${p.done.toFixed(1)}s` : `${p.name} (CP ${p.cp || 0})`).join(' · ');
-    const full = racing > 0 ? `${line}\nWAITING FOR ${racing} RIDER${racing === 1 ? '' : 'S'}...` : `${line}\nRACE COMPLETE`;
+    const win = rows.find(p => p.rank === 1 && p.done > 0) || (firstWinner ? { name: firstWinner.name, done: firstWinner.time } : null);
+    const winLine = win ? `🏆 WINNER: #1 ${win.name || 'Rider'} · ${win.done.toFixed(2)} s\n` : '';
+    const board = rows.map(p => p.done > 0 ? `#${p.rank} ${p.name} ${p.done.toFixed(2)}s` : `${p.name} (CP ${p.cp || 0})`).join(' · ');
+    const full = `${winLine}${board}\n${racing > 0 ? `WAITING FOR ${racing} RIDER${racing === 1 ? '' : 'S'}...` : 'RACE COMPLETE'}`;
     if (full !== lastFinishText) { lastFinishText = full; $('e_by').textContent = full; }
     $('e_do').textContent = net.room?.hostId === net.playerId ? 'rematch in lobby' : 'leave room';
   };
   net.onFinished = m => {
     ended = 1e-6;
     lastFinishText = '';
+    if (winCompactTimer) { clearTimeout(winCompactTimer); winCompactTimer = null; }
+    const mw = $('mp_winner');
+    if (mw) mw.hidden = true;
+    const isWin = m.rank === 1;
+    if (isWin) firstWinner = m;
     const pbKey = `cr-mp-best-${net.room?.course || RUN.name}`;
     let oldPb = 0, isNewPb = false;
     try { oldPb = Number(localStorage.getItem(pbKey) || 0); if (!oldPb || m.time < oldPb) { isNewPb = !!oldPb; localStorage.setItem(pbKey, String(m.time)); } } catch {}
-    $('e_who').textContent = `Finished #${m.rank}`;
+    panel.e.classList.toggle('is-winner', isWin);
+    const badge = $('e_badge');
+    if (badge) {
+      badge.textContent = isWin ? `🏆 CONGRATULATIONS · ${ord(m.rank)} PLACE WINNER` : `RACE COMPLETE · ${ord(m.rank)} PLACE`;
+      badge.hidden = false;
+    }
+    $('e_who').textContent = isWin ? `${m.name || 'Rider'} Wins!` : `#${m.rank} ${m.name || 'Rider'}`;
     refreshFinishBoard();
-    if (!$('e_by').textContent) $('e_by').textContent = `${m.time.toFixed(2)} s · ${m.crashCount} crash${m.crashCount === 1 ? '' : 'es'}`;
+    if (!$('e_by').textContent) {
+      const wTxt = !isWin && firstWinner ? `🏆 WINNER: #1 ${firstWinner.name} · ${firstWinner.time.toFixed(2)} s\n` : '';
+      $('e_by').textContent = `${wTxt}${m.time.toFixed(2)} s · ${m.crashCount} crash${m.crashCount === 1 ? '' : 'es'}`;
+    }
     const put = (k, v, w, gold) => { $(k).textContent = v; $(k + '_').textContent = w; $(k + '_').classList.toggle('new', !!gold); };
     put('e_t', `${m.time.toFixed(2)} s`, isNewPb ? `new best (was ${oldPb.toFixed(2)} s)` : oldPb ? `best ${oldPb.toFixed(2)} s` : 'race time', isNewPb);
     put('e_a', `${m.checkpoints}/${m.totalCheckpoints}`, 'checkpoints');
