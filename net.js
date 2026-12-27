@@ -95,6 +95,8 @@ export class NetClient {
     this.lastInput = '';
     this._connectPromise = null;
     this._waking = false;
+    this._reconcileAfter = 0;
+    this.safeUntilLocal = 0;
   }
 
   wsUrl() {
@@ -297,6 +299,8 @@ export class NetClient {
         this.pendingLeg = null;
         this.pendingResume = msg.resume || null;
         this.localLeg = msg.resume?.leg || 1;
+        this._reconcileAfter = performance.now();
+        this.safeUntilLocal = performance.now() + 2500;
         this.crashSent = false;
         this.finishedInfo = null;
         this.onStart?.(msg);
@@ -456,6 +460,8 @@ export class NetClient {
     g.fall = null;
     g.mine = true;
     g.time = m.raceTime || 0;
+    this._reconcileAfter = performance.now();
+    this.safeUntilLocal = performance.now() + 2500;
     return true;
   }
 
@@ -475,6 +481,8 @@ export class NetClient {
     g.top = keepTop;
     g.hit = 0;
     g.mine = true;
+    this._reconcileAfter = performance.now();
+    this.safeUntilLocal = performance.now() + 2500;
     return true;
   }
 
@@ -486,6 +494,8 @@ export class NetClient {
     if (typeof m.rt === 'number') g.time = m.rt;
     if (typeof m.sc === 'number') g.score = m.sc;
     g.mine = true;
+    this._reconcileAfter = performance.now();
+    this.safeUntilLocal = performance.now() + 2500;
     return true;
   }
 
@@ -493,6 +503,8 @@ export class NetClient {
     const latestSnap = this.snaps.at(-1);
     const latest = latestSnap?.data;
     if (!latest) return;
+    // Ignore stale snapshots captured before the latest respawn / leg wrap / resume
+    if (this._reconcileAfter && latestSnap.localAt <= this._reconcileAfter) return;
     const me = latest.players.find(p => p.id === this.playerId);
     if (!me) return;
     if (me.crash || g.crash > 0 || me.leg !== this.localLeg) return;
@@ -518,10 +530,10 @@ export class NetClient {
   checkpointGates(localRide, finishS) {
     if (!this.active || this.room?.mode !== 'competitive_race') return (this._emptyGates ||= []);
     const course = this.room?.course || 'coast';
-    const midS = course === 'canyon' ? 720 : course === 'forest' ? 820 : 560;
+    const midS = course === 'canyon' ? 670 : course === 'forest' ? 720 : 320;
     const gates = [midS, finishS];
-    if (this.localLeg === 2 && course === 'canyon') gates.unshift(180);
-    else if (this.localLeg === 2 && course === 'forest') gates.unshift(220);
+    if (this.localLeg === 2 && course === 'canyon') gates.splice(1, 0, 1080);
+    else if (this.localLeg === 2 && course === 'forest') gates.unshift(440);
     const out = [];
     for (const gs of gates) {
       if (Math.abs(gs - localRide.s) > 180) continue;

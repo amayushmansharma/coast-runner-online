@@ -16,7 +16,8 @@ const SNAP_HZ = 20;
 const HEARTBEAT_MS = 5000;
 const STALE_MS = 60000;
 const RESPAWN_DELAY_S = 2.2;
-const SAFE_RESPAWN_MS = 2000;
+const RESPAWN_SPEED = 15;
+const SAFE_RESPAWN_MS = 2500;
 
 // Prebuild immutable course paths on startup
 const COURSES = {};
@@ -29,40 +30,41 @@ use(coast);
 begin(coast);
 
 // 4-6 minute extended downhill races with 6 sequential checkpoints per course
+// Every respawn checkpoint sits on a verified straight section (k = 0) so riders never respawn into a bend loop
 const RACE_CONFIG = {
   coast: {
     legs: 6,
-    midS: 560,
+    midS: 320,
     checkpoints: [
-      { id: 1, leg: 1, s: 560 },
-      { id: 2, leg: 2, s: 560 },
-      { id: 3, leg: 3, s: 560 },
-      { id: 4, leg: 4, s: 560 },
-      { id: 5, leg: 5, s: 560 },
+      { id: 1, leg: 1, s: 320 },
+      { id: 2, leg: 2, s: 320 },
+      { id: 3, leg: 3, s: 320 },
+      { id: 4, leg: 4, s: 320 },
+      { id: 5, leg: 5, s: 320 },
       { id: 6, leg: 6, s: COURSES.coast.finish }
     ]
   },
   canyon: {
     legs: 4,
-    midS: 720,
+    midS: 670,
     checkpoints: [
-      { id: 1, leg: 1, s: 720 },
-      { id: 2, leg: 2, s: 180 },
-      { id: 3, leg: 2, s: 720 },
-      { id: 4, leg: 3, s: 720 },
-      { id: 5, leg: 4, s: 720 },
+      { id: 1, leg: 1, s: 670 },
+      { id: 2, leg: 2, s: 670 },
+      { id: 3, leg: 2, s: 1080 },
+      { id: 4, leg: 3, s: 670 },
+      { id: 5, leg: 4, s: 670 },
       { id: 6, leg: 4, s: COURSES.canyon.finish }
     ]
   },
   forest: {
     legs: 4,
-    midS: 820,
+    midS: 720,
     checkpoints: [
-      { id: 1, leg: 1, s: 820 },
-      { id: 2, leg: 2, s: 220 },
-      { id: 3, leg: 2, s: 820 },
-      { id: 4, leg: 3, s: 820 },
-      { id: 5, leg: 4, s: 820 },
+      { id: 1, leg: 1, s: 720 },
+      { id: 2, leg: 2, s: 440 },
+      { id: 3, leg: 2, s: 720 },
+      { id: 4, leg: 3, s: 720 },
+      { id: 5, leg: 4, s: 720 },
       { id: 6, leg: 4, s: COURSES.forest.finish }
     ]
   }
@@ -829,9 +831,11 @@ setInterval(() => {
             const cp = p.checkpoints > 0 ? cfg.checkpoints[p.checkpoints - 1] : null;
             if (cp) {
               p.leg = cp.leg;
-              initPlayerRide(room, p, false, cp.s, c.start[1], 0);
+              initPlayerRide(room, p, false, cp.s, RESPAWN_SPEED, 0);
             } else {
               initPlayerRide(room, p, true);
+              p.ride.v = RESPAWN_SPEED;
+              p.ride.u = 0;
             }
           } else {
             // Free Ride: individual recovery 18m before crash site on current leg
@@ -857,6 +861,14 @@ setInterval(() => {
       if (!p.finishTime) p.raceTime += dt;
       r.step(dt, p.input);
       if (r.events.length) r.events.length = 0;
+      // Enforce post-spawn / post-checkpoint immunity on the authoritative sim too (prevents respawn-crash loops)
+      if (Date.now() < p.safeUntil && r.crash > 0) {
+        r.crash = 0;
+        r.fall = null;
+        r.u = clamp(r.u, -3.4, 3.4);
+        r.vu *= 0.2;
+        r.v = Math.max(10, Math.min(r.v, 22));
+      }
 
       // Authoritative sequential checkpoint validation
       if (room.mode === 'competitive_race' && !p.finishTime) {
@@ -878,8 +890,8 @@ setInterval(() => {
         if (room.mode === 'competitive_race') {
           if (p.leg < cfg.legs) {
             p.leg++;
-            const keepV = Math.max(r.v, c.start[1]);
-            const keepU = clamp(r.u, -2.5, 2.5);
+            const keepV = clamp(r.v, 14, 18);
+            const keepU = clamp(r.u, -1.5, 1.5);
             initPlayerRide(room, p, false, c.start[0], keepV, keepU);
             broadcast(room, {
               type: 'player_next_leg',
@@ -914,8 +926,8 @@ setInterval(() => {
         } else {
           // Free Ride: seamlessly loops legs so players can explore continuously
           p.leg++;
-          const keepV = Math.max(r.v, c.start[1]);
-          const keepU = clamp(r.u, -2.5, 2.5);
+          const keepV = clamp(r.v, 14, 18);
+          const keepU = clamp(r.u, -1.5, 1.5);
           initPlayerRide(room, p, false, c.start[0], keepV, keepU);
           broadcast(room, {
             type: 'player_next_leg',

@@ -179,6 +179,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
         if(!g.crash&&draftSnap?.players)for(const p of draftSnap.players){if(p.id===net.playerId||p.crash||p.leg!==net.localLeg)continue;const ds=p.s-g.s;if(ds>3&&ds<22&&Math.abs(p.u-g.u)<1.25){g.push=2.6;break}}
         const drEl=$('draft');if(drEl)drEl.classList.toggle('on',g.push>0);
         for(let i=0;i<n;i++){const a=input(h);own=a;g.mine=true;if(i===0)net.sendInput(a,g.score);g.step(h,a)}
+        if(performance.now()<net.safeUntilLocal&&g.crash>0){g.crash=0;g.fall=null;g.events.length=0;g.u=clamp(g.u,-3.4,3.4);g.vu*=.2;g.v=Math.max(10,Math.min(g.v,22))}
         net.reconcile(g);
         if(g.crash>0)net.notifyCrash();
       }else{const drEl=$('draft');if(drEl)drEl.classList.remove('on')}
