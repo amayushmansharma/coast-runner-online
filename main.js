@@ -215,7 +215,7 @@ async function boot(){
   const UP=M.bones.map(n=>{const k=n.slice(-2),at=/^spine_01/.test(n)?'pelvis':/^spine_02/.test(n)?'spine_01':/^spine_03/.test(n)?'spine_02':/^(neck|clavicle)/.test(n)?'spine_03':n==='head'?'neck_01':/^upperarm_twist|^lowerarm_[lr]/.test(n)?'upperarm'+k:/^upperarm/.test(n)?'clavicle'+k:/^lowerarm_twist|^hand/.test(n)?'lowerarm'+k:/^(index|middle|ring|pinky|thumb)/.test(n)?'hand'+k:/^thigh/.test(n)?'pelvis':/^calf/.test(n)?'thigh'+k:/^foot/.test(n)?'calf'+k:/^ball/.test(n)?'foot'+k:'';return M.bones.indexOf(at)});
   const soft=new Soft(LJ,M,bnd,spots,path); // light.js: the light round him and the shade of his body
   const kfOf=(clip,t)=>clip*NC+clamp(t*60,0,NC-1.001);
-  function pose(v,slot=0){slot=+slot;dyn.fill(0);const O=KP+KL,mixed=[],other=slot>0;
+  function pose(v,slot=0,softSlot=slot<2?slot:-1){slot=+slot;dyn.fill(0);const O=KP+KL,mixed=[],other=slot>0;
     for(const c of v.cur){const kf=kfOf(c.clip,c.t),i=Math.floor(kf),f=kf-i;mixed.push({i,f,w:c.w});for(const[j,w]of[[i,c.w*(1-f)],[i+1,c.w*f]]){if(w<1e-5)continue;for(let k=0;k<KP;k++)dyn[k]+=w*cP[j*KP+k];for(let k=0;k<KL;k++)dyn[KP+k]+=w*cL[j*KL+k];for(let k=0;k<KW;k++)dyn[O+NB*8+k]+=w*cW[j*KW+k]}}
     fig.mix(mixed,bq,bt);
     // in a fall the clothes go over to how they lie deep in a slide, knees bent and arms out. kept as they were in the tuck, arms on the back, the shirt stretched to three times its size
@@ -230,7 +230,7 @@ async function boot(){
     for(let b=0;b<NB;b++){const[w,x,y,z,t0,t1,t2]=Qb[b];
       dyn.set([x,y,z,w,.5*(t0*w+t1*z-t2*y),.5*(t1*w+t2*x-t0*z),.5*(t2*w+t0*y-t1*x),-.5*(t0*x+t1*y+t2*z)],O+b*8)}
     // the last four: time and strength of the wind that runs over the shirt
-    dyn[O+NB*8+KW]=CLOTH?shirts[slot].run%600:(v.t||0)%600;dyn[O+NB*8+KW+1]=Math.min(1.25,(Math.max(0,v.v-5)/22)**1.5)*(v.fall?CLOTH?0:.35:1);dyn[O+NB*8+KW+2]=v.fall?1:0;dyn[O+NB*8+KW+3]=v.fall?.sim?.apart||0;dyn.fill(0,O+NB*8+KW+4);v.fall?.sim?.soils(O+NB*8+KW+4,dyn);if(CLOTH||STEP){if(other){const q=shirts[0].T1,d=Math.hypot(q[0]-v.r.m[12],q[1]-v.r.m[13],q[2]-v.r.m[14]);shirts[slot].rate=d<18&&!shirts[0].free?90:0}dyn.set(shirts[slot].step(v.t||0,dyn,KP,O,v.r.m,v.v,v.fall?.sim),HANG*4)}D.queue.writeBuffer(other?dynM[slot-1]:dynB,0,dyn);if(slot<2)soft.body(slot,v,Qb)}
+    dyn[O+NB*8+KW]=CLOTH?shirts[slot].run%600:(v.t||0)%600;dyn[O+NB*8+KW+1]=Math.min(1.25,(Math.max(0,v.v-5)/22)**1.5)*(v.fall?CLOTH?0:.35:1);dyn[O+NB*8+KW+2]=v.fall?1:0;dyn[O+NB*8+KW+3]=v.fall?.sim?.apart||0;dyn.fill(0,O+NB*8+KW+4);v.fall?.sim?.soils(O+NB*8+KW+4,dyn);if(CLOTH||STEP){if(other){const q=shirts[0].T1,d=Math.hypot(q[0]-v.r.m[12],q[1]-v.r.m[13],q[2]-v.r.m[14]);shirts[slot].rate=d<18&&!shirts[0].free?90:0}dyn.set(shirts[slot].step(v.t||0,dyn,KP,O,v.r.m,v.v,v.fall?.sim),HANG*4)}D.queue.writeBuffer(other?dynM[slot-1]:dynB,0,dyn);if(softSlot>=0)soft.body(softSlot,v,Qb)}
   // ---------- one frame
   const HEM=Math.min(...Array.from({length:M.parts[0].n},(_,i)=>bnd[(M.parts[0].off+i)*3+2])),EXPO=+(Q.get('exp')||1)*1.15/(WJ.sunE[1]*sun[2]+WJ.Es[1]);
   // the other rider is drawn 6 in 100 broader and 3 taller than the first. he grows from where his board stands. in a fall his frame stays behind at the place where it began, so there he grows from the ground he lies on: grown from that place he would be drawn 6 cm farther on for every metre he slides, soon outside his own shade map, and a body without shade of its own glows as if the sun went right through it
@@ -318,7 +318,7 @@ async function boot(){
       D.queue.writeBuffer(fM_[sl],0,g);D.queue.writeBuffer(fSM[sl],0,g)}
     for(let sl=0;sl<MATES;sl++)if(!mbs[sl]){lastM[sl]=false;lastMat[sl]=null}
     if(wide.next)put(64,wide.next.M);if(fine.next)put(208,fine.next.M);D.queue.writeBuffer(fS,0,fA);
-    for(let idx=0;idx<mts.length;idx++){const rm=mts[idx],sl=slotOf(rm,idx);if(!rm.fall)pose(rm,sl+1)}
+    for(let idx=0;idx<mts.length;idx++){const rm=mts[idx],sl=slotOf(rm,idx);if(!rm.fall)pose(rm,sl+1,rm===mt?1:-1)}
     smoke(cur,Math.min(dt,.05)*(cur.slow??1));{const l=soft.pack(cur,mt);D.queue.writeBuffer(fB,FL*4+4096,l);for(const sl of activeSlots)D.queue.writeBuffer(fM_[sl],FL*4+4096,l)}dust.rain=cur.wx?RUN.rainAt(cur,c):0;dust.wet=cur.wx?.wet>.4;if(cur.wx?.wet>.15&&cur.v>5&&!cur.fall)spray(cur,dt);const fd=dust.pack(camV,1/75,Q.get('motes')==='0'?null:c.c,c.F,clock,c.c,Math.tan(c.fov*Math.PI/360));if(dust.n)D.queue.writeBuffer(fxP,0,fd);if(dust.dirty){D.queue.writeBuffer(fxM,0,dust.marks);dust.dirty=false}stats.tris=0;const t1=now();
     const e=D.createCommandEncoder(),tm=(a,b)=>ts?{timestampWrites:{querySet:qs,beginningOfPassWriteIndex:a,endOfPassWriteIndex:b}}:{},dz=(v,x)=>({view:v,depthClearValue:x,depthLoadOp:'clear',depthStoreOp:'store'});
     {const k=e.beginComputePass(tm(0,1)),g=Math.ceil(NV/64);k.setPipeline(kS);k.setBindGroup(0,bS[flip]);k.dispatchWorkgroups(g);for(const sl of activeSlots){k.setBindGroup(0,bSM[sl][flip]);k.dispatchWorkgroups(g)}k.setPipeline(kN);k.setBindGroup(0,bN[flip]);k.dispatchWorkgroups(g);for(const sl of activeSlots){k.setBindGroup(0,bNM[sl][flip]);k.dispatchWorkgroups(g)}k.end()}

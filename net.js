@@ -56,6 +56,7 @@ export class NetClient {
     this.countdown = 0;
     this.snaps = [];
     this.pendingRespawn = null;
+    this.pendingCrashReject = null;
     this.pendingLeg = null;
     this.localLeg = 1;
     this.crashSent = false;
@@ -89,6 +90,7 @@ export class NetClient {
     this.onFinished = null;
     this.onOtherFinished = null;
     this.onReconnectState = null;
+    this.onSessionLost = null;
     this.pendingResume = null;
     this.pingTimer = null;
     this.lastInputAt = 0;
@@ -250,12 +252,35 @@ export class NetClient {
         this.lastSnapTick = 0;
         this.lastSnapAt = 0;
         this.pendingRespawn = null;
+        this.pendingCrashReject = null;
         this.pendingLeg = null;
         this.pendingResume = null;
         this.finishedInfo = null;
         this.crashSent = false;
         this.snaps.length = 0;
         this.onRoom?.(null);
+        break;
+      case 'session_lost':
+        if (this.room) {
+          const wasActive = this.active || this.waitingBarrier || this.countdown > 0;
+          this.room = null;
+          this.active = false;
+          this.waitingBarrier = false;
+          this.countdown = 0;
+          this.roomSalt = null;
+          this.lastSnapTick = 0;
+          this.lastSnapAt = 0;
+          this.pendingRespawn = null;
+          this.pendingCrashReject = null;
+          this.pendingLeg = null;
+          this.pendingResume = null;
+          this.finishedInfo = null;
+          this.crashSent = false;
+          this.snaps.length = 0;
+          this.onSessionLost?.(wasActive);
+          this.onError?.('Session expired or server restarted. Please rejoin.');
+          this.onRoom?.(null);
+        }
         break;
       case 'prepare_race':
         this.waitingBarrier = true;
@@ -357,7 +382,14 @@ export class NetClient {
       case 'player_respawned':
         if (msg.playerId === this.playerId) {
           this.pendingRespawn = msg;
+          this.pendingCrashReject = null;
           this.localLeg = msg.leg || 1;
+          this.crashSent = false;
+        }
+        break;
+      case 'crash_rejected':
+        if (msg.playerId === this.playerId) {
+          this.pendingCrashReject = msg;
           this.crashSent = false;
         }
         break;
@@ -383,16 +415,22 @@ export class NetClient {
   }
 
   async createRoom({ name, mode, course }, onStatus) {
+    this.manualLeave = false;
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
     await this.connectWithWake(onStatus);
     this.send({ type: 'create_room', name, mode, course, sessionId: this.sessionId });
   }
 
   async joinRoom({ code, name }, onStatus) {
+    this.manualLeave = false;
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
     await this.connectWithWake(onStatus);
     this.send({ type: 'join_room', code, name, sessionId: this.sessionId });
   }
 
   async quickMatch({ name, mode, course }, onStatus) {
+    this.manualLeave = false;
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
     await this.connectWithWake(onStatus);
     this.send({ type: 'quick_match', name, mode, course, sessionId: this.sessionId });
   }
@@ -413,6 +451,7 @@ export class NetClient {
     this.waitingBarrier = false;
     this.countdown = 0;
     this.pendingRespawn = null;
+    this.pendingCrashReject = null;
     this.pendingLeg = null;
     this.pendingResume = null;
     this.finishedInfo = null;
@@ -465,10 +504,31 @@ export class NetClient {
     return true;
   }
 
+  consumeCrashReject(g) {
+    const m = this.pendingCrashReject;
+    if (!m) return false;
+    this.pendingCrashReject = null;
+    if (m.leg !== this.localLeg) return false;
+    g.crash = 0;
+    g.fall = null;
+    g.events.length = 0;
+    g.s = m.s;
+    g.u = clamp(m.u, -3.4, 3.4);
+    g.v = Math.max(10, Math.min(m.v, 28));
+    g.vu = (m.vu || 0) * 0.25;
+    if (typeof m.raceTime === 'number') g.time = m.raceTime;
+    this.crashSent = false;
+    this._reconcileAfter = performance.now();
+    this.safeUntilLocal = performance.now() + 800;
+    return true;
+  }
+
   consumeNextLeg(g) {
     const m = this.pendingLeg;
     if (!m) return false;
     this.pendingLeg = null;
+    this.pendingCrashReject = null;
+    this.crashSent = false;
     const keepScore = g.score || 0, keepSlides = g.slides || 0, keepPasses = g.passes || 0;
     const keepChain = g.chain || 0, keepChainT = g.chainT ?? -9, keepTime = g.time || 0, keepTop = g.top || 0;
     g.reset(m.s, m.v, m.u, 0, true);
@@ -490,6 +550,8 @@ export class NetClient {
     const m = this.pendingResume;
     if (!m) return false;
     this.pendingResume = null;
+    this.pendingCrashReject = null;
+    this.crashSent = false;
     g.reset(m.s, m.v, m.u, 0, true);
     if (typeof m.rt === 'number') g.time = m.rt;
     if (typeof m.sc === 'number') g.score = m.sc;
@@ -531,7 +593,7 @@ export class NetClient {
     if (!this.active || this.room?.mode !== 'competitive_race') return (this._emptyGates ||= []);
     const course = this.room?.course || 'coast';
     const midS = course === 'canyon' ? 670 : course === 'forest' ? 720 : 320;
-    const gates = [midS, finishS];
+    const gates = course === 'coast' && this.localLeg === 6 ? [finishS] : [midS, finishS];
     if (this.localLeg === 2 && course === 'canyon') gates.splice(1, 0, 1080);
     else if (this.localLeg === 2 && course === 'forest') gates.unshift(440);
     const out = [];
@@ -578,7 +640,7 @@ export class NetClient {
       if (pb.id === this.playerId) continue;
       const pa = mapA.get(pb.id) || pb;
       const cont = (pa.leg || 1) === (pb.leg || 1) && Math.abs(pb.s - pa.s) <= 40;
-      const ext = extra > 0 && !pb.crash && pb.v > 2 ? extra : 0;
+      const ext = extra > 0 && !pb.crash && !pb.done && pb.v > 2 ? extra : 0;
       const cur = [];
       for (let i = 0; i < pb.cur.length; i++) {
         const c = pb.cur[i];
@@ -589,6 +651,7 @@ export class NetClient {
         name: pb.name,
         slot: pb.slot,
         leg: pb.leg || 1,
+        done: pb.done || 0,
         s: (cont ? mix(pa.s, pb.s, t) : pb.s) + pb.v * ext,
         u: (cont ? mix(pa.u, pb.u, t) : pb.u) + pb.vu * ext,
         v: mix(pa.v, pb.v, t),

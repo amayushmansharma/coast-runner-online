@@ -39,7 +39,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   // ---------- keys, gamepad, touch
   const down=new Set(),K={ArrowLeft:'l',KeyA:'l',ArrowRight:'r',KeyD:'r',ArrowUp:'u',KeyW:'u',Space:'s',ArrowDown:'s',KeyS:'s',ShiftLeft:'s',ShiftRight:'s'};let mine=false,steer=0,paused=false,rides=0,downs=0;   // rides: how often the person has already come to the end of one, down or in the gravel. downs: how often down
   // hurry: a fall is over at .9 s. the jump keys ask for that from the moment the fall can be seen, a steering key only later, since most of those are still an answer to the bend
-  let hurry=false;const take=(again,k)=>{snd.wake();if(!again&&g.crash>(k==='s'||k==='u'?.35:.8))hurry=true;const onlineNow=!!(net.active||net.countdown>0);if(!again&&ended&&panel.shown&&k!=='l'&&k!=='r'){if(onlineNow){if(k==='s'&&ended>.8)$('e_go').click();return}restart()}if(!mine){mine=true;$('tip').classList.add('off');$('clock').classList.remove('off');if(g.s>START[0]+85||g.ride!==road)restart();else g.ease()}};
+  let hurry=false;const take=(again,k)=>{snd.wake();if(!again&&g.crash>(k==='s'||k==='u'?.35:.8))hurry=true;const onlineNow=!!(net.waitingBarrier||net.active||net.countdown>0);if(!again&&ended&&panel.shown&&k!=='l'&&k!=='r'){if(onlineNow){if(k==='s'&&ended>.8)$('e_go').click();return}restart()}if(!mine){mine=true;$('tip').classList.add('off');$('clock').classList.remove('off');if(g.s>START[0]+85||g.ride!==road)restart();else g.ease()}};
   const SIZES={1:[.7,30],2:[.85,30],3:[1,30],4:[.85,40],5:[.7,40]};   // for timing on another machine: with the F display open, 1 to 5 fix the drawing size and the pace, 6 turns building up to the screen's own pixels off and on
   // P or Escape holds the game, and any key goes on: a riding key rides at once, the others only let go
   // ---------- N, whenever nobody is riding: back to the start screen. whoever has just beaten Nico finds the next road picked there
@@ -59,7 +59,7 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
   // what a new ride clears away
   let winCompactTimer = null, firstWinner = null;
   let seenAt=0;const past=x=>seenAt<=x&&g.s>x;   // seenAt: the place in the last picture. a picture takes several small steps, so g.ps would miss most crossings
-  const fresh=()=>{ended=0;seenAt=g.s;word=null;queue=null;stays=0;popE.style.opacity=TRACE;panel.shown=false;panel.e.classList.add('off');panel.e.classList.remove('is-winner');const eb=$('e_badge');if(eb)eb.hidden=true;if(winCompactTimer){clearTimeout(winCompactTimer);winCompactTimer=null}firstWinner=null;const mw=$('mp_winner');if(mw){mw.hidden=true;mw.classList.remove('compact')}document.body.classList.remove('over');whole=true;$('clock').lastChild.textContent=top.t?`best ${top.t.toFixed(1)}`:'';$('clock').classList.toggle('off',!mine);if(mine&&rides)pop(next?'Next ride':'Same ride','',1300);next=false};
+  const fresh=(keepWinner=false)=>{ended=0;seenAt=g.s;word=null;queue=null;stays=0;popE.style.opacity=TRACE;panel.shown=false;panel.e.classList.add('off');panel.e.classList.remove('is-winner');const eb=$('e_badge');if(eb)eb.hidden=true;if(!keepWinner){if(winCompactTimer){clearTimeout(winCompactTimer);winCompactTimer=null}firstWinner=null;const mw=$('mp_winner');if(mw){mw.hidden=true;mw.classList.remove('compact')}}document.body.classList.remove('over');whole=true;$('clock').lastChild.textContent=top.t?`best ${top.t.toFixed(1)}`:'';$('clock').classList.toggle('off',!mine);if(mine&&rides)pop(next?'Next ride':'Same ride','',1300);next=false};
   let next=false;   // Nico was beaten, so another ride comes
   // the words in the middle. their layer is there all the time, at least a trace of it, and only its opacity changes with the pictures: an animation that ends, or a layer that comes and goes over an HDR canvas, cost one picture of 65 ms each time
   let told=['',-1e9],word=null,stays=0;let queue=null;const popE=$('pop'),TRACE=.006,silent=Q.has('nopop'),show=now=>{if(queue&&now>=queue[4]){const q=queue;queue=null;pop(...q)}if(!word)return;const k=(now-word.at)/word.ms;if(k>=1){told=['end of '+told[0],now];word=null;popE.style.opacity=TRACE;return}
@@ -205,8 +205,9 @@ export async function play({frame,stats,D,cv,say,Q,setSize,cut,ts,light,bright,l
     const calm=ended?(1-(RUN.CALM??.76)*sst(0,.9,ended))*clamp((RUN.STOP-g.s)/14,0,1):1,n=Math.max(1,Math.ceil(dt*120-.01)),h=dt/n*calm;if(ended)ended+=dt;
     if(isOnline){
       if(net.finishedInfo)refreshFinishBoard();
-      if(net.consumeResume(g)){cut();fresh();fadeTo=0;fade=0}
-      if(net.consumeRespawn(g)){cut();fresh();fadeTo=0;fade=0}
+      if(net.consumeResume(g)){cut();fresh(true);fadeTo=0;fade=0}
+      if(net.consumeRespawn(g)){cut();fresh(true);fadeTo=0;fade=0}
+      if(net.consumeCrashReject(g)){word=null;queue=null;popE.style.opacity=TRACE;cut()}
       if(net.consumeNextLeg(g)){cut();fade=.55;fadeTo=0}
       if(net.waitingBarrier||net.countdown>0){g.mine=true}
       else if(!net.finishedInfo){

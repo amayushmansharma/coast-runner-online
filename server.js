@@ -99,13 +99,17 @@ function cleanName(raw, fallback) {
 }
 
 function send(ws, msg) {
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg));
+  if (ws && ws.readyState === 1) {
+    try { ws.send(JSON.stringify(msg)); } catch {}
+  }
 }
 
 function broadcast(room, msg, exceptId = null) {
   const raw = JSON.stringify(msg);
   for (const p of room.players.values()) {
-    if (p.id !== exceptId && p.ws && p.ws.readyState === 1) p.ws.send(raw);
+    if (p.id !== exceptId && p.ws && p.ws.readyState === 1) {
+      try { p.ws.send(raw); } catch {}
+    }
   }
 }
 
@@ -149,8 +153,9 @@ function initPlayerRide(room, p, atStart = true, sOverride = null, vOverride = n
   const c = COURSES[room.course] || COURSES.coast;
   use(c.run);
   begin(c.run);
-  const r = p.ride || new Ride(c.path, true);
+  const r = p.ride && p.ride.path === c.path ? p.ride : new Ride(c.path, true);
   r.path = c.path;
+  if (r.traffic) r.traffic.path = c.path;
   const offsets = [-1.4, -0.45, 0.45, 1.4];
   const s = atStart ? c.start[0] : sOverride;
   const v = atStart ? c.start[1] : vOverride;
@@ -340,10 +345,13 @@ const httpServer = http.createServer((req, res) => {
   if (!filePath.startsWith(ROOT + path.sep) && filePath !== ROOT) {
     res.writeHead(403); res.end('Forbidden'); return;
   }
+  if (rel.startsWith('/.')) {
+    res.writeHead(403); res.end('Forbidden'); return;
+  }
   fs.stat(filePath, (stErr, st) => {
     if (stErr || !st.isFile()) { res.writeHead(404); res.end('Not found'); return; }
     const etag = `W/"${st.size}-${Math.floor(st.mtimeMs)}"`;
-    const isAsset = rel.startsWith('/assets/');
+    const isAsset = /^\/assets(-canyon|-forest)?\//.test(rel);
     const cacheControl = isAsset ? 'public, max-age=86400' : 'no-cache';
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, { ETag: etag, 'Cache-Control': cacheControl });
@@ -427,13 +435,29 @@ wss.on('connection', ws => {
               send(ws, { type: 'welcome', playerId: p.id, serverTime: Date.now(), reconnected: true });
               send(ws, roomPayload(room));
               const cfg = RACE_CONFIG[room.course] || RACE_CONFIG.coast;
+              const winner = [...room.players.values()].find(x => x.finishRank === 1 && x.finishTime > 0);
+              const sendWin = pl => send(ws, {
+                type: 'player_finished',
+                playerId: pl.id,
+                name: pl.name,
+                time: +pl.finishTime.toFixed(2),
+                rank: pl.finishRank,
+                checkpoints: pl.checkpoints,
+                totalCheckpoints: cfg.checkpoints.length,
+                crashCount: pl.crashCount,
+                bestTime: +(pl.bestTime || pl.finishTime).toFixed(2)
+              });
               if (room.state === 'loading') {
                 send(ws, { type: 'prepare_race', salt: room.salt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
               } else if (room.state === 'countdown') {
                 send(ws, { type: 'countdown', seconds: Math.max(1, Math.ceil(((room.countdownStartAt || Date.now()) - Date.now()) / 1000)), startAt: room.countdownStartAt, salt: room.salt, course: room.course, mode: room.mode, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length });
+              } else if (p.finishTime > 0) {
+                if (winner && winner.id !== p.id) sendWin(winner);
+                sendWin(p);
               } else if (room.state === 'playing') {
                 const startS = COURSES[room.course]?.start[0] ?? 73.5;
                 send(ws, { type: 'race_go', salt: room.salt, course: room.course, mode: room.mode, t: room.startedAt, totalLegs: cfg.legs, totalCheckpoints: cfg.checkpoints.length, resume: { leg: p.leg, s: p.ride ? +p.ride.s.toFixed(3) : startS, u: p.ride ? +p.ride.u.toFixed(3) : 0, v: p.ride ? +p.ride.v.toFixed(3) : 18, rt: +p.raceTime.toFixed(2), sc: p.score || 0 } });
+                if (winner) sendWin(winner);
               }
               broadcast(room, { type: 'room_notice', text: `${p.name} reconnected` }, p.id);
               broadcast(room, roomPayload(room), p.id);
@@ -441,11 +465,13 @@ wss.on('connection', ws => {
             }
           }
         }
+        send(ws, { type: 'session_lost' });
         break;
       }
 
       case 'create_room': {
         const sid = String(msg.sessionId || client.sessionId || '').slice(0, 48);
+        removeFromQueue(client.id, sid);
         evictStaleSession(sid, client.id);
         leaveRoom(client);
         const code = makeCode();
@@ -518,6 +544,7 @@ wss.on('connection', ws => {
           break;
         }
         const sid = String(msg.sessionId || client.sessionId || '').slice(0, 48);
+        removeFromQueue(client.id, sid);
         evictStaleSession(sid, client.id);
         leaveRoom(client);
         const player = {
@@ -768,7 +795,20 @@ wss.on('connection', ws => {
       case 'crash_notice': {
         const room = rooms.get(client.roomCode);
         const p = room?.players.get(client.id);
-        if (!p || room.state !== 'playing' || !p.ride || p.finishTime > 0 || p.respawning || p.ride.crash > 0 || Date.now() < p.safeUntil) break;
+        if (!p || room.state !== 'playing' || !p.ride || p.finishTime > 0 || p.respawning || p.ride.crash > 0) break;
+        if (Date.now() < p.safeUntil) {
+          send(ws, {
+            type: 'crash_rejected',
+            playerId: p.id,
+            leg: p.leg,
+            s: +p.ride.s.toFixed(3),
+            u: +p.ride.u.toFixed(3),
+            v: +p.ride.v.toFixed(3),
+            vu: +p.ride.vu.toFixed(3),
+            raceTime: +p.raceTime.toFixed(3)
+          });
+          break;
+        }
         const c = COURSES[room.course] || COURSES.coast;
         use(c.run);
         begin(c.run);
@@ -790,6 +830,7 @@ wss.on('connection', ws => {
       }
 
       case 'leave_room':
+        removeFromQueue(client.id, client.sessionId);
         leaveRoom(client);
         send(ws, { type: 'left_room' });
         break;

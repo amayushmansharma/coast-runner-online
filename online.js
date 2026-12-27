@@ -223,6 +223,9 @@ export function initOnline(onRaceStart) {
   };
 
   net.onError = msg => setErr(msg);
+  net.onSessionLost = wasActive => {
+    if (wasActive) panel.hidden = false;
+  };
   net.onReconnectState = state => {
     const diagEl = $('mp_diag');
     if (!diagEl) return;
@@ -250,8 +253,12 @@ export function initOnline(onRaceStart) {
   };
   net.onRoom = room => {
     if (!room) {
-      const mw = $('mp_winner');
-      if (mw) mw.hidden = true;
+      const mw = $('mp_winner'); if (mw) { mw.hidden = true; mw.classList.remove('compact'); }
+      const mh = $('mp_hud'); if (mh) mh.hidden = true;
+      const mc = $('mp_cd'); if (mc) mc.hidden = true;
+      const mt = $('mp_tags'); if (mt) mt.hidden = true;
+      const dr = $('draft'); if (dr) dr.classList.remove('on');
+      if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
     }
     renderRoom(room);
     if (room && room.state === 'finished') {
